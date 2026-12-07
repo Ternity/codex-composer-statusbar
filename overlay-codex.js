@@ -112,7 +112,7 @@
 (function () {
   "use strict";
 
-  var VERSION = 17;
+  var VERSION = 18;
   if (window.__codexSB && window.__codexSB.version === VERSION) return;
   /* 页面上可能还挂着更早的版本（比如注入器刚升级、页面还没刷新）。
      它的定时器会继续和我们抢着改样式，所以先让它自己清理干净再装新版本。 */
@@ -596,6 +596,9 @@
   function layout(el) {
     if (!el) return;
     if (userHidden) { setHidden(el, true); releaseRoom(); return; }
+    var activeRows = Array.from(document.querySelectorAll('[data-app-action-sidebar-thread-selected="true"][data-app-action-sidebar-thread-id]')).filter(function (row) { var rect = row.getBoundingClientRect(); return rect.width > 0 && rect.height > 0 && getComputedStyle(row).visibility !== 'hidden'; });
+    var activeId = activeRows.length === 1 && /^local:([0-9a-f-]{36})$/i.exec(activeRows[0].getAttribute('data-app-action-sidebar-thread-id') || '');
+    if (!activeId || !last || !last.sessionId || activeId[1].toLowerCase() !== String(last.sessionId).toLowerCase()) { setHidden(el, true); releaseRoom(); return; }
     var surface = document.querySelector('[data-composer-surface-variant]');
     if (surface) {
       var sr = surface.getBoundingClientRect();
@@ -731,6 +734,9 @@
   function render(m) {
     var el = document.getElementById(BAR_ID);
     if (!el) return;
+    var selectedRows = Array.from(document.querySelectorAll('[data-app-action-sidebar-thread-selected="true"][data-app-action-sidebar-thread-id]')).filter(function (row) { var rect = row.getBoundingClientRect(); return rect.width > 0 && rect.height > 0 && getComputedStyle(row).visibility !== 'hidden'; });
+    var selectedMatch = selectedRows.length === 1 && /^local:([0-9a-f-]{36})$/i.exec(selectedRows[0].getAttribute('data-app-action-sidebar-thread-id') || '');
+    if (!selectedMatch || (m && m.sessionId && selectedMatch[1].toLowerCase() !== String(m.sessionId).toLowerCase())) m = null;
     // 重新有数据了 → 从「过期隐藏」状态恢复（并重新腾出空隙）
     if (el.classList.contains("zcsb-stale")) el.classList.remove("zcsb-stale");
     var idle = !m || !m.sessionId;
@@ -799,6 +805,17 @@
     lastTip = { rows: rows, notes: notes, model: currentModel, rates: rates, context: m.contextPct };
     lastTip.availableModels = Array.isArray(m.availableModels) ? m.availableModels : [];
     if (tipOn && !tipEditing && !pricingOpen) showTip();
+    else if (tipOn && (tipEditing || pricingOpen)) {
+      var tip = document.getElementById(TIP_ID);
+      if (tip) {
+        var valueNodes = tip.querySelectorAll('.zcsb-tip-v');
+        rows.forEach(function (row, index) { if (valueNodes[index]) valueNodes[index].textContent = row[1]; });
+        var progress = tip.querySelector('.cxsb-progress span');
+        if (progress) progress.style.width = Math.max(0, Math.min(100, m.contextPct || 0)) + '%';
+        var sub = tip.querySelector('.cxsb-sub');
+        if (sub) sub.textContent = '当前模型 · ' + currentModel;
+      }
+    }
 
     layout(el);
   }

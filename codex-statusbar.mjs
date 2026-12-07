@@ -122,13 +122,15 @@ function getTurnsDb() {
 /* 「屏幕上现在开着哪个会话」：
    threads.recency_at_ms 就是侧栏的最近顺序，取最上面那个；--session 显式指定时按 id 匹配。
    title 多半是空的，回退 first_user_message，再回退 rollout / session_index（见 resolveTitle）。 */
-function pickThread(hint) {
+function pickThread(hint, requireExact = false) {
   const db2 = getDb();
+  if (requireExact && !hint) return null;
   const where = ["archived IS NULL OR archived = 0"];
   const params = [];
   if (hint) {
-    where.push("(id = ? OR id LIKE ?)");
-    params.push(hint, "%" + String(hint) + "%");
+    where.push(requireExact ? "id = ?" : "(id = ? OR id LIKE ?)");
+    params.push(hint);
+    if (!requireExact) params.push("%" + String(hint) + "%");
   }
   const r = db2.prepare(
     "SELECT id, rollout_path, title, first_user_message, model, cwd, tokens_used " +
@@ -415,8 +417,8 @@ function resolveTitle(thread) {
  *  三、指标计算（字段名与 zcode-statusbar 对齐，overlay 可以原样移植）
  * ============================================================ */
 
-function readMetrics(hint) {
-  const thread = pickThread(hint);
+function readMetrics(hint, requireExact = false) {
+  const thread = pickThread(hint, requireExact);
   const out = {
     sessionId: thread ? thread.id : null,
     title: null,
@@ -813,7 +815,9 @@ async function run() {
       await ensureInjected();
       if (!injected) return;
 
-      const m = metricsFor(OPTS.session);
+      const active = await cdp.send("Runtime.evaluate", { expression: `(() => { const rows = [...document.querySelectorAll('[data-app-action-sidebar-thread-selected="true"][data-app-action-sidebar-thread-id]')].filter(e => {const r=e.getBoundingClientRect();return r.width>0&&r.height>0&&getComputedStyle(e).visibility!=='hidden';}); if (rows.length !== 1) return null; const id=rows[0].getAttribute('data-app-action-sidebar-thread-id') || ''; const m=/^local:([0-9a-f-]{36})$/i.exec(id); return m ? m[1] : null; })()`, returnByValue: true });
+      const selected = active?.result?.value || null;
+      const m = metricsFor(OPTS.session || selected, true);
       if (m.sessionId !== lastSession) {
         lastSession = m.sessionId;
         note("跟随会话：" + (m.sessionId ? String(m.sessionId).slice(0, 8) : "（无）"));
@@ -870,6 +874,7 @@ async function run() {
     await sleep(750);
   }
 
+  sweepOldSnapshots();
   setInterval(tick, Math.max(500, OPTS.interval));
 }
 
