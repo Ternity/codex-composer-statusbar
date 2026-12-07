@@ -1,0 +1,7 @@
+*.log
+.daemon.lock
+.daemon.lock.tmp
+prices-backup-*.json
+*.lnk
+node_modules/
+*.png
