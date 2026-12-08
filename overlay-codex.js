@@ -112,7 +112,7 @@
 (function () {
   "use strict";
 
-  var VERSION = 18;
+  var VERSION = 19;
   if (window.__codexSB && window.__codexSB.version === VERSION) return;
   /* 页面上可能还挂着更早的版本（比如注入器刚升级、页面还没刷新）。
      它的定时器会继续和我们抢着改样式，所以先让它自己清理干净再装新版本。 */
@@ -604,7 +604,7 @@
       var sr = surface.getBoundingClientRect();
       if (sr.width > 60 && sr.height > 6 && !settingsOpen()) {
         releaseRoom();
-        var controls = Array.from(surface.querySelectorAll('button,[role="button"],[role="img"][aria-label*="Context"]')).map(function (button) { return button.getBoundingClientRect(); }).filter(function (r) { return r.width > 0 && r.height > 0 && r.top >= sr.bottom - 45; }).sort(function (a,b) { return a.left-b.left; });
+        var controls = Array.from(surface.querySelectorAll('button,[role="button"],[role="img"][aria-label]')).map(function (button) { return button.getBoundingClientRect(); }).filter(function (r) { return r.width > 0 && r.height > 0 && r.bottom > sr.bottom - 45 && r.top < sr.bottom; }).sort(function (a,b) { return a.left-b.left; });
         var gapLeft = sr.left + 8, gapRight = sr.right - 8, maxGap = 0;
         for (var k = 0; k <= controls.length; k++) {
           var edge = k < controls.length ? controls[k].left : sr.right - 8;
@@ -613,10 +613,12 @@
         }
         setHidden(el, maxGap < 170);
         el.style.fontSize = maxGap < 300 ? '11px' : '12px';
-        el.style.bottom = Math.round(window.innerHeight - sr.bottom + 15) + 'px';
         el.style.right = Math.round(window.innerWidth - gapRight + 6) + 'px';
         el.style.maxWidth = Math.max(0, maxGap - 12) + 'px';
         el.style.overflow = 'hidden';
+        var row = controls.find(function (r) { return r.height >= 20; });
+        var rowCenter = row ? (row.top + row.bottom) / 2 : sr.bottom - 22;
+        el.style.bottom = Math.round(window.innerHeight - rowCenter - el.getBoundingClientRect().height / 2) + 'px';
         return;
       }
     }
@@ -766,7 +768,9 @@
        到 35% 转琥珀、60% 转红 —— 和交接阈值的口径一致。 */
     var ctx = "--";
     var ctxCls = "";
-    var ring = document.querySelector('[data-composer-surface-variant] [role="img"][aria-label*="Context usage"]');
+    var ring = Array.from(document.querySelectorAll('[data-composer-surface-variant] [role="img"][aria-label]')).find(function (element) {
+      return /context usage|上下文用量/i.test(element.getAttribute('aria-label') || '');
+    });
     var ringMatch = ring && /([\d.]+)\s*%/.exec(ring.getAttribute('aria-label') || '');
     var used = ringMatch ? Number(ringMatch[1]) : null;
     if (used != null && isFinite(used)) {
