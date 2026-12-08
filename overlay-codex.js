@@ -112,7 +112,7 @@
 (function () {
   "use strict";
 
-  var VERSION = 19;
+  var VERSION = 20;
   if (window.__codexSB && window.__codexSB.version === VERSION) return;
   /* 页面上可能还挂着更早的版本（比如注入器刚升级、页面还没刷新）。
      它的定时器会继续和我们抢着改样式，所以先让它自己清理干净再装新版本。 */
@@ -593,13 +593,23 @@
     else if (el.classList.contains("zcsb-hidden")) el.classList.remove("zcsb-hidden");
   }
 
+  function visibleComposerSurface() {
+    return Array.from(document.querySelectorAll('[data-composer-surface-variant]')).filter(function (surface) {
+      var rect = surface.getBoundingClientRect();
+      var style = getComputedStyle(surface);
+      return rect.width > 60 && rect.height > 6 && rect.bottom > 0 && rect.top < window.innerHeight && style.visibility !== 'hidden' && style.display !== 'none';
+    }).sort(function (first, second) {
+      return second.getBoundingClientRect().bottom - first.getBoundingClientRect().bottom;
+    })[0] || null;
+  }
+
   function layout(el) {
     if (!el) return;
     if (userHidden) { setHidden(el, true); releaseRoom(); return; }
     var activeRows = Array.from(document.querySelectorAll('[data-app-action-sidebar-thread-selected="true"][data-app-action-sidebar-thread-id]')).filter(function (row) { var rect = row.getBoundingClientRect(); return rect.width > 0 && rect.height > 0 && getComputedStyle(row).visibility !== 'hidden'; });
     var activeId = activeRows.length === 1 && /^local:([0-9a-f-]{36})$/i.exec(activeRows[0].getAttribute('data-app-action-sidebar-thread-id') || '');
     if (!activeId || !last || !last.sessionId || activeId[1].toLowerCase() !== String(last.sessionId).toLowerCase()) { setHidden(el, true); releaseRoom(); return; }
-    var surface = document.querySelector('[data-composer-surface-variant]');
+    var surface = visibleComposerSurface();
     if (surface) {
       var sr = surface.getBoundingClientRect();
       if (sr.width > 60 && sr.height > 6 && !settingsOpen()) {
@@ -622,49 +632,9 @@
         return;
       }
     }
-    if (!el) return;
-    // 注入器已经没了（超时没推送）→ 别再占着输入框的位置。
-    // 心跳每 3s 会调到这里一次，所以这一步必须自己会看门，不能只靠看门狗那一次 releaseRoom()。
-    if (staleNow()) { releaseRoom(); return; }
-    // 设置页（盖满窗口的那层）里不显示：用户要的是「只在工作区显示」。
-    // 同时把输入框的空隙还回去 —— 底下那层反正是被盖住的，没必要继续为它让位。
-    if (settingsOpen()) { setHidden(el, true); releaseRoom(); return; }
-    var vh = vhNow(), vw = window.innerWidth || 0;
-    // 欢迎页 / 项目列表 / 新建任务页：输入框在窗口中间，没有「输入框正下方」这条位置，
-    // 藏掉整条，顺手把之前为它腾的空隙还回去（v11）。判据只看输入框贴不贴底。
-    if (!composerAnchored()) { setHidden(el, true); releaseRoom(); return; }
-    setHidden(el, false);
-    var box0 = composerBox();          // 先按「还没抬过」的位置量
-    reserveRoom(el, box0 ? box0.bottom : null);   // 再腾地方
-    var box = composerBox();           // 腾完重新量，用新位置算字号和摆位
-    var fs = BASE_FS, h = Math.ceil(fs * 1.15);
-    var bottomPx = BAR_BOTTOM, rightPx = MIN_RIGHT;
-    var anchored = !!(box && vh && (vh - box.bottom) <= BOTTOM_ZONE);
-    if (anchored) {
-      var space = vh - box.bottom;     // 输入框底边到窗口底还有多少地方
-      // 行高 1.15，条高 ≈ ceil(fs*1.15)；万一腾不出地方，就收字号，绝不压住输入框
-      while (fs > MIN_FS && (GAP + h + TAIL) > space) { fs--; h = Math.ceil(fs * 1.15); }
-      // 最后一道闸：连最小字号都塞不进去（腾空隙失败、或两次探测之间布局突变），
-      // 说明这条现在无论如何都会压住输入框。用户要的就是「在输入框正下方」，
-      // 「压住输入框」比「暂时不显示」更糟 —— 整条藏起来，等下一拍再试（v18）。
-      if ((GAP + h + MIN_BOTTOM) > space) { setHidden(el, true); return; }
-      bottomPx = Math.max(MIN_BOTTOM, Math.round(space - GAP - h));
-      rightPx = alignRight(box, vw);
-      // 对齐优先。只有当条被这么一摆、左端要出屏幕时才往右收 —— 收的判据是「左端」
-      // 而不是「右端」，因为条右端偶尔跑到视口外只是跟着输入框一起被切，
-      // 而左端跑出去等于「本问」那段直接看不见。条比窗口还宽时这条会算出更负的值，
-      // 于是左端稳稳停在 MIN_RIGHT 上（v16）。
-      var bw = 0;
-      try { bw = Math.round(el.getBoundingClientRect().width) || 0; } catch (e) { bw = 0; }
-      if (bw > 0 && vw && (vw - rightPx - bw) < MIN_RIGHT) rightPx = vw - bw - MIN_RIGHT;
-    } else {
-      // 兜底：只在「刚判定贴底、腾地方这两行之间输入框又挪走」这种瞬间才走得到
-      // （下一次心跳就会转成隐藏）。这里先按窗口右下角摆一下，至少不压输入框。
-      if (el.style.fontSize !== BASE_FS + "px") el.style.fontSize = BASE_FS + "px";
-    }
-    if (el.style.fontSize !== fs + "px") el.style.fontSize = fs + "px";
-    if (el.style.bottom !== bottomPx + "px") el.style.bottom = bottomPx + "px";
-    if (el.style.right !== rightPx + "px") el.style.right = rightPx + "px";
+    setHidden(el, true);
+    releaseRoom();
+    return;
   }
 
   /* ---------- 图标（内联 SVG，无外部资源） ---------- */
@@ -768,7 +738,8 @@
        到 35% 转琥珀、60% 转红 —— 和交接阈值的口径一致。 */
     var ctx = "--";
     var ctxCls = "";
-    var ring = Array.from(document.querySelectorAll('[data-composer-surface-variant] [role="img"][aria-label]')).find(function (element) {
+    var activeSurface = visibleComposerSurface();
+    var ring = activeSurface && Array.from(activeSurface.querySelectorAll('[role="img"][aria-label]')).find(function (element) {
       return /context usage|上下文用量/i.test(element.getAttribute('aria-label') || '');
     });
     var ringMatch = ring && /([\d.]+)\s*%/.exec(ring.getAttribute('aria-label') || '');
