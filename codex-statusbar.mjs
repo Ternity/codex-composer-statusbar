@@ -745,7 +745,7 @@ async function run() {
   let ticks = 0;
   let pushed = 0;
   let warnedPort = false;
-  let lastConnectedAt = Date.now();
+  let disconnectedAt = null;
   let everConnected = false;
 
   async function connect() {
@@ -762,9 +762,10 @@ async function run() {
       return null;
     }
     warnedPort = false;
-    everConnected = true;
-    lastConnectedAt = Date.now();
     if (!page) return null;
+
+    everConnected = true;
+    disconnectedAt = null;
 
     const key = page.id || page.webSocketDebuggerUrl;
     if (cdp && !cdp.closed && key === targetKey) return cdp;
@@ -806,7 +807,8 @@ async function run() {
   async function tick() {
     try {
       if (!(await connect())) {
-        if (everConnected && Date.now() - lastConnectedAt > 15000) {
+        if (everConnected && disconnectedAt === null) disconnectedAt = Date.now();
+        if (disconnectedAt !== null && Date.now() - disconnectedAt > 15000) {
           note("Codex 调试连接已关闭，状态栏进程退出。");
           process.exit(0);
         }
