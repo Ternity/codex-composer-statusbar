@@ -5,3 +5,4 @@ prices-backup-*.json
 *.lnk
 node_modules/
 *.png
+!docs/images/*.png

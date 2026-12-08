@@ -4,6 +4,22 @@ Windows 上的 Codex Desktop 输入框状态栏，显示最近可计时输出速
 
 这是基于 [xyqmbyl/codex-statusbar](https://github.com/xyqmbyl/codex-statusbar) 的非官方修改，**不是 Codex 原生插件**。它使用本机 Chrome DevTools 调试端口注入界面，Codex 更新后可能失效。端口仅监听 `127.0.0.1`，但本机其他进程可能连接它并操作 Codex 窗口。
 
+## 界面预览
+
+状态栏位于输入框底部，依次显示预估费用、最近输出速度、轮数与步数、缓存命中率和上下文已用比例；原生上下文圆环保留在百分比右侧。
+
+![Codex 输入框底部的状态栏](docs/images/composer.png)
+
+鼠标移到状态栏的任意指标上，会显示同一张会话统计面板。面板汇总上下文、速度、缓存和估算费用，并提供显示与隐藏快捷键。
+
+![鼠标悬停时的会话统计面板](docs/images/statistics.png)
+
+展开面板底部的计价设置，可以按模型分别填写四种单价。
+
+![展开后的模型计价设置](docs/images/pricing.png)
+
+截图中的价格已清空，部分统计文字为示例；具体外观和数值会随模型、窗口宽度和主题变化。
+
 ## 安装
 
 需要 Windows 10/11、Microsoft Store 版 Codex Desktop、Node.js 22+ 和 PowerShell 7。下载或克隆仓库到长期保留的位置，在 PowerShell 中进入该目录后执行：
