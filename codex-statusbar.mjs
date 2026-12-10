@@ -233,6 +233,8 @@ function newScanState() {
     lastTurn: null, // 最近一次完结的轮次 {turnId, out, steps, startTs, endTs}
     firstUserMsg: null,
     lastOutputTps: null,
+    speedSamples: [],
+    cacheSamples: [],
   };
 }
 
@@ -254,6 +256,8 @@ function feedLine(s, line) {
       const duration = payload.completed_at_ms - payload.started_at_ms;
       if (payload.item?.type === "AgentMessage" && duration >= 500 && payload.content_token_count > 0) {
         s.lastOutputTps = 1000 * payload.content_token_count / duration;
+        s.speedSamples.push({t:payload.completed_at_ms, speed:s.lastOutputTps, tokens:payload.content_token_count, duration});
+        if (s.speedSamples.length > 100) s.speedSamples.shift();
       }
     } catch (e) {}
   }
@@ -300,6 +304,11 @@ function feedLine(s, line) {
       try {
         const u = JSON.parse(hit2.slice(19));
         if (u.input_tokens) s.lastIn = u.input_tokens;
+        if (u.input_tokens > 0 && Number.isFinite(u.cached_input_tokens) && u.cached_input_tokens >= 0 && u.cached_input_tokens <= u.input_tokens) {
+          const ts = RE_TS.exec(line);
+          s.cacheSamples.push({t:ts ? Date.parse(ts[1]) : 0, hit:100*u.cached_input_tokens/u.input_tokens});
+          if (s.cacheSamples.length > 100) s.cacheSamples.shift();
+        }
       } catch (e) {}
     }
     const w = RE_WINDOW.exec(line);
@@ -451,6 +460,8 @@ function readMetrics(hint, requireExact = false) {
     turnRequests: 0,
     turnToolCalls: 0,
     lastOutputTps: null,
+    speedSamples: [],
+    cacheSamples: [],
     updatedAt: Date.now(),
   };
   if (!thread || !thread.rollout_path) return out;
@@ -459,6 +470,8 @@ function readMetrics(hint, requireExact = false) {
   if (!s) return out;
 
   out.lastOutputTps = s.lastOutputTps;
+  out.speedSamples = s.speedSamples.slice(-30);
+  out.cacheSamples = s.cacheSamples.slice(-30);
   out.turns = s.turns;
   out.steps = s.steps;
   out.toolCalls = s.toolCalls;

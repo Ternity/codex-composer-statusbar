@@ -112,7 +112,7 @@
 (function () {
   "use strict";
 
-  var VERSION = 20;
+  var VERSION = 23;
   if (window.__codexSB && window.__codexSB.version === VERSION) return;
   /* 页面上可能还挂着更早的版本（比如注入器刚升级、页面还没刷新）。
      它的定时器会继续和我们抢着改样式，所以先让它自己清理干净再装新版本。 */
@@ -159,7 +159,7 @@
       "  font:500 13px/1.15 'Segoe UI Rounded','Microsoft YaHei UI','Segoe UI',sans-serif;",
       "  font-variant-numeric:tabular-nums;",
       "  letter-spacing:.01em; white-space:nowrap;",
-      "  pointer-events:none; user-select:none;",
+      "  pointer-events:auto; cursor:pointer; user-select:none;",
       "  color:var(--zcsb-fg);",
       /* 无背景，用同色系的柔光保证压到聊天内容上也还看得清 */
       "  text-shadow:0 1px 2px var(--zcsb-shadow), 0 0 1px var(--zcsb-shadow);",
@@ -200,19 +200,26 @@
       /* 悬浮说明卡片：条本身鼠标穿透（title 弹不出来），这张卡片由 mousemove 驱动，
          同样 pointer-events:none —— 只显示，不拦截任何点击。 */
       "#" + TIP_ID + "{position:fixed; z-index:2147483647; display:none; max-width:460px;",
-      "  width:310px; box-sizing:border-box; padding:12px; border:1px solid rgba(130,130,145,.28); border-radius:12px; white-space:normal; text-align:left;",
-      "  font:400 13px/1.5 ui-sans-serif,system-ui,'Segoe UI','Microsoft YaHei',sans-serif;",
+      "  width:min(304px,calc(100vw - 12px)); box-sizing:border-box; padding:12px; border:1px solid var(--zcsb-tip-line); border-radius:14px; text-align:left; overflow:auto;",
+      "  font:400 12px/1.4 'Segoe UI','Microsoft YaHei UI',sans-serif; font-variant-numeric:tabular-nums;",
       "  pointer-events:auto; user-select:text;",
       "  background:var(--zcsb-tip-bg); color:var(--zcsb-tip-fg);",
       "  box-shadow:0 10px 28px rgba(0,0,0,.28);}",
-      ":root{--zcsb-tip-bg:rgba(250,250,252,.98); --zcsb-tip-fg:rgba(32,32,38,.92);}",
-      "html.zcsb-dark{--zcsb-tip-bg:rgba(30,30,36,.97); --zcsb-tip-fg:rgba(242,242,247,.94);}",
+      ":root{--zcsb-tip-bg:#fafafc; --zcsb-tip-fg:#282832; --cxsb-muted:#575862; --cxsb-speed:#1866d8; --cxsb-cache:#397221;}",
+      "html.zcsb-dark{--zcsb-tip-bg:#18181c; --zcsb-tip-fg:#ededf2; --cxsb-muted:#afb0bb; --cxsb-speed:#63a5ff; --cxsb-cache:#9bc67e;}",
       /* v23：「会话统计」面板的内部排版。标题 + 两列网格（标签左、数值右且等宽对齐），
          附注之间用一条极淡的分隔线和上面的指标区分开。 */
       "#" + TIP_ID + " .zcsb-tip-h{font-weight:600; margin-bottom:5px; opacity:.95;}",
       "#" + TIP_ID + " .cxsb-sub{color:#999aa5;font-size:11px;margin-bottom:8px}",
       "#" + TIP_ID + " .cxsb-progress{height:5px;background:rgba(128,128,145,.25);border-radius:4px;overflow:hidden;margin:8px 0 12px}",
       "#" + TIP_ID + " .cxsb-progress span{display:block;height:100%;background:#5b9cff;border-radius:4px}",
+      "#" + TIP_ID + " .cxsb-chart{background:rgba(130,130,145,.09);border:1px solid var(--zcsb-tip-line);border-radius:10px;padding:8px 9px;margin:9px 0 0}",
+      "#" + TIP_ID + " .cxsb-chart canvas{display:block;width:100%;height:52px;margin:4px 0}",
+      "#" + TIP_ID + " .cxsb-legend,#" + TIP_ID + " .cxsb-chart-head,#" + TIP_ID + " .cxsb-footer{display:flex;align-items:center;justify-content:space-between;gap:5px;font-size:11px;white-space:nowrap;color:var(--cxsb-muted)}",
+      "#" + TIP_ID + " .cxsb-legend i{display:inline-block;width:9px;height:2px;border-radius:2px;margin-right:4px;vertical-align:middle;background:var(--cxsb-speed)}",
+      "#" + TIP_ID + " .cxsb-legend span+span i{background:var(--cxsb-cache)}",
+      "#" + TIP_ID + " .cxsb-footer{margin-top:8px}",
+      "#" + TIP_ID + " .cxsb-footer kbd{font:inherit}",
       "#" + TIP_ID + " .cxsb-prices{margin-top:10px;padding-top:8px;border-top:1px solid var(--zcsb-tip-line)}",
       "#" + TIP_ID + " .cxsb-prices-toggle{display:flex;justify-content:space-between;align-items:center;width:100%;background:transparent;border:0;padding:4px 0;text-align:left;font-weight:600}",
       "#" + TIP_ID + " .cxsb-price-row{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:5px}",
@@ -220,9 +227,9 @@
       "#" + TIP_ID + " select,#" + TIP_ID + " input[data-model-name]{width:100%;box-sizing:border-box;color:inherit;background:var(--zcsb-tip-bg);border:1px solid rgba(130,130,145,.45);border-radius:6px;padding:5px;text-align:left;font:inherit;margin-top:5px}",
       "#" + TIP_ID + " button{color:inherit;background:rgba(100,150,235,.25);border:1px solid rgba(130,160,220,.4);border-radius:6px;padding:3px 10px;font:inherit;cursor:pointer}",
       "#" + TIP_ID + " .cxsb-price-msg{font-size:11px;color:#a8aab7;margin-top:6px;line-height:1.45}",
-      "#" + TIP_ID + " .zcsb-tip-g{display:grid; grid-template-columns:auto 1fr; column-gap:16px; row-gap:3px; align-items:baseline;}",
+      "#" + TIP_ID + " .zcsb-tip-g{display:grid; grid-template-columns:max-content minmax(0,1fr); column-gap:12px; row-gap:4px; align-items:baseline;}",
       "#" + TIP_ID + " .zcsb-tip-l{opacity:.72; white-space:nowrap;}",
-      "#" + TIP_ID + " .zcsb-tip-v{font-weight:600; font-variant-numeric:tabular-nums; text-align:right; white-space:nowrap;}",
+      "#" + TIP_ID + " .zcsb-tip-v{font-weight:600; text-align:right; white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}",
       "#" + TIP_ID + " .zcsb-tip-n{margin-top:6px; padding-top:5px; border-top:1px solid var(--zcsb-tip-line); opacity:.78; font-size:11px; line-height:1.5;}",
       "#" + TIP_ID + " .zcsb-tip-n ~ .zcsb-tip-n{margin-top:2px; padding-top:0; border-top:0;}",
       ":root{--zcsb-tip-line:rgba(0,0,0,.12);}",
@@ -760,24 +767,20 @@
     /* 鼠标穿透，浏览器原生的 title 永远弹不出来；内容改由悬浮卡片展示
        （showTip，光标落进条里时出现）。之前把这段挂到 el.title 上是死代码。
        v23：卡片主体换成「会话统计」指标表，下面跟灰字附注。 */
+    var speeds = (m.speedSamples || []).filter(function(s) { return Number.isFinite(s.speed) && s.speed > 0; });
+    var average = speeds.length ? speeds.reduce(function(sum,s){return sum+s.tokens;},0) / speeds.reduce(function(sum,s){return sum+s.duration;},0) * 1000 : null;
+    var peak = speeds.length ? Math.max.apply(null,speeds.map(function(s){return s.speed;})) : null;
     var rows = [
+      ["轮次 / 步数", fmtInt(m.turns) + " / " + fmtInt(m.steps)],
+      ["累计 Token", fmtTokens(m.totalTokens)],
       ["上下文占用", m.contextPct == null ? "--" : m.contextPct.toFixed(1) + "% · " + fmtTokens(m.contextUsed) + " / " + fmtTokens(m.contextWindow)],
       ["最近输出速度", m.lastOutputTps > 0 ? fmtInt(m.lastOutputTps) + " tok/s" : "--"],
+      ["近期平均速度", average == null ? "--" : fmtInt(average) + " tok/s"],
+      ["近期峰值速度", peak == null ? "--" : fmtInt(peak) + " tok/s"],
       ["缓存命中", m.cacheHit == null ? "--" : Math.round(m.cacheHit) + "%"],
       ["预估费用", cost == null ? "单价或用量未完整提供" : "¥" + cost.toFixed(2)],
     ];
-    var notes = [];
-    if (m.hasTurn) {
-      notes.push("本问：" + (m.turnPending ? "刚发问，数字还没落盘" : (m.turnRunning ? "进行中" : (m.turnStatus || "?"))) +
-        "，输出 " + fmtInt(m.turnOutputTokens) + " tok / " + fmtInt(m.turnRequests) + " 次请求 / " +
-        "总耗时 " + fmtSec1(m.turnDurationMs));
-    }
-    notes.push("累计：" + fmtInt(m.turns) + " 轮 " + fmtInt(m.steps) + " 步 · 工具 " +
-      fmtInt(m.toolCalls) + " 次 · 输入 " + fmtTokens(m.inputTokens) + " / 输出 " +
-      fmtTokens(m.outputTokens) + " tok · 合计 " + fmtTokens(m.totalTokens) + " tok");
-    notes.push("显示 / 隐藏状态栏：Ctrl + Alt + Shift + U");
-    notes.push("输出速度在每次可计时的可见输出结束后更新。");
-    lastTip = { rows: rows, notes: notes, model: currentModel, rates: rates, context: m.contextPct };
+    lastTip = { rows: rows, model: currentModel, context: m.contextPct, speedSamples: speeds, cacheSamples: m.cacheSamples || [] };
     lastTip.availableModels = Array.isArray(m.availableModels) ? m.availableModels : [];
     if (tipOn && !tipEditing && !pricingOpen) showTip();
     else if (tipOn && (tipEditing || pricingOpen)) {
@@ -789,6 +792,7 @@
         if (progress) progress.style.width = Math.max(0, Math.min(100, m.contextPct || 0)) + '%';
         var sub = tip.querySelector('.cxsb-sub');
         if (sub) sub.textContent = '当前模型 · ' + currentModel;
+        drawChart(tip.querySelector('[data-cxsb-chart]'), speeds, lastTip.cacheSamples);
       }
     }
 
@@ -809,7 +813,7 @@
     var vw = window.innerWidth || 0;
     // 先归零再量宽：上一次定位可能把卡片右缘顶到视口外，量出来的宽度会失真
     t.style.left = "0px";
-    t.style.top = "0px";
+    t.style.maxHeight = Math.max(0, Math.floor(r.top - 14)) + "px";
     t.style.left = Math.round(Math.max(4, Math.min(r.left, vw - t.offsetWidth - 6))) + "px";
     t.style.top = Math.max(4, Math.round(r.top - t.offsetHeight - 8)) + "px";
   }
@@ -823,14 +827,12 @@
       html += '<div class="zcsb-tip-g">';
       for (var i = 0; i < rows.length; i++) {
         html += '<span class="zcsb-tip-l">' + esc(rows[i][0]) + "</span>" +
-                '<span class="zcsb-tip-v">' + esc(rows[i][1]) + "</span>";
+                '<span class="zcsb-tip-v" title="' + esc(rows[i][1]) + '">' + esc(rows[i][1]) + "</span>";
       }
       html += "</div>";
     }
-    var notes = lastTip.notes || [];
-    for (var j = 0; j < notes.length; j++) {
-      html += '<div class="zcsb-tip-n">' + esc(notes[j]) + "</div>";
-    }
+    html += '<div class="cxsb-chart"><div class="cxsb-chart-head"><span>近期吞吐与缓存</span><span>各最多 30 个样本</span></div><canvas width="552" height="104" data-cxsb-chart title="各曲线按自身样本顺序排列"></canvas><div class="cxsb-legend"><span><i></i>速度 (tok/s)</span><span><i></i>缓存命中率 (%)</span></div></div>';
+    html += '<div class="cxsb-footer"><span>显示 / 隐藏</span><kbd>Ctrl + Alt + Shift + U</kbd></div>';
     var selected = pricingModel || lastTip.model;
     var saved = {};
     try { saved = JSON.parse(localStorage.getItem(PRICE_KEY) || '{}'); } catch (e) {}
@@ -852,7 +854,53 @@
     html += '</div>';
     t.innerHTML = html;
     t.style.display = "block";
+    drawChart(t.querySelector('[data-cxsb-chart]'), lastTip.speedSamples, lastTip.cacheSamples);
     positionTip(t);
+  }
+  function drawChart(canvas, speedSamples, cacheSamples) {
+    if (!canvas) return;
+    var context = canvas.getContext('2d'), width=canvas.width, height=canvas.height;
+    context.clearRect(0,0,width,height);
+    context.strokeStyle='rgba(150,155,170,.2)'; context.lineWidth=1;
+    context.setLineDash([4, 5]);
+    [0.25, 0.5, 0.75].forEach(function (fraction) {
+      context.beginPath();
+      context.moveTo(0, height * fraction);
+      context.lineTo(width, height * fraction);
+      context.stroke();
+    });
+    context.setLineDash([]);
+    function line(values, max, color) {
+      if (!values.length) return;
+      var points = values.map(function (value, index) {
+        return {
+          x: values.length === 1 ? width - 6 : 6 + index * (width - 12) / (values.length - 1),
+          y: height - 6 - Math.max(0, Math.min(1, value / max)) * (height - 12)
+        };
+      });
+      context.strokeStyle = color;
+      context.lineWidth = 2.8;
+      context.lineCap = 'round';
+      context.beginPath();
+      context.moveTo(points[0].x, points[0].y);
+      for (var index = 1; index < points.length; index++) {
+        var previous = points[index - 1], point = points[index];
+        var middle = (previous.x + point.x) / 2;
+        // Keep the curve between its two measured values.
+        context.bezierCurveTo(middle, previous.y, middle, point.y, point.x, point.y);
+      }
+      context.stroke();
+      var latest = points[points.length - 1];
+      context.fillStyle = color;
+      context.beginPath();
+      context.arc(latest.x, latest.y, 3.5, 0, Math.PI * 2);
+      context.fill();
+    }
+    var speeds=(speedSamples||[]).map(function(s){return s.speed;}).filter(function(v){return Number.isFinite(v)&&v>0;});
+    var caches=(cacheSamples||[]).map(function(s){return s.hit;}).filter(function(v){return Number.isFinite(v)&&v>=0&&v<=100;});
+    var style = getComputedStyle(canvas);
+    line(speeds, Math.max(1, Math.max.apply(null, speeds) * 1.1), style.getPropertyValue('--cxsb-speed').trim());
+    line(caches, 100, style.getPropertyValue('--cxsb-cache').trim());
   }
   function hideTip() {
     var t = document.getElementById(TIP_ID);
@@ -910,28 +958,12 @@
     }
     return t;
   }
-  function onSbMouseMove(e) {
-    var el = document.getElementById(BAR_ID);
-    var want = false;
-    if (el && lastTip &&
-        !el.classList.contains("zcsb-stale") && !el.classList.contains("zcsb-hidden")) {
-      var r = el.getBoundingClientRect();
-      want = r.width > 0 && e.clientX >= r.left - 2 && e.clientX <= r.right + 2 &&
-             e.clientY >= r.top - 3 && e.clientY <= r.bottom + 2;
-    }
-    var tip = document.getElementById(TIP_ID);
-    if (!want && tip && tipOn) {
-      var tr = tip.getBoundingClientRect();
-      want = e.clientX >= tr.left - 8 && e.clientX <= tr.right + 8 && e.clientY >= tr.top - 8 && e.clientY <= tr.bottom + 14;
-    }
-    if (tipEditing) want = true;
-    if (want) {
-      if (!tipOn) { tipOn = true; showTip(); }
-      else { var t = tipEl(); if (t) positionTip(t); }   // 条挪了/内容换了就跟着挪
-    } else if (tipOn) {
-      tipOn = false;
-      hideTip();
-    }
+  function onPanelClick(event) {
+    var bar = document.getElementById(BAR_ID), tip = document.getElementById(TIP_ID);
+    if (bar && bar.contains(event.target) && !bar.classList.contains('zcsb-hidden') && !bar.classList.contains('zcsb-stale')) {
+      event.preventDefault(); event.stopPropagation(); tipOn = !tipOn;
+      if (tipOn) showTip(); else hideTip();
+    } else if (tipOn && (!tip || !tip.contains(event.target))) { tipOn = false; hideTip(); }
   }
 
   /* ---------- 挂载 / 自愈 ---------- */
@@ -1058,7 +1090,7 @@
     document.addEventListener("pointerdown", onKick, true);
     document.addEventListener("keydown", onKick, true);
     document.addEventListener("keydown", onToggleKey, true);
-    document.addEventListener("mousemove", onSbMouseMove);
+    document.addEventListener("click", onPanelClick, true);
     window.addEventListener("popstate", onKick);
     window.addEventListener("hashchange", onKick);
     document.addEventListener("visibilitychange", onKick);
@@ -1148,7 +1180,7 @@
         document.removeEventListener("pointerdown", onKick, true);
         document.removeEventListener("keydown", onKick, true);
         document.removeEventListener("keydown", onToggleKey, true);
-        document.removeEventListener("mousemove", onSbMouseMove);
+        document.removeEventListener("click", onPanelClick, true);
         window.removeEventListener("popstate", onKick);
         window.removeEventListener("hashchange", onKick);
         document.removeEventListener("visibilitychange", onKick);
