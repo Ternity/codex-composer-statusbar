@@ -29,7 +29,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { observeTurn, summarizeTurns } from "./turn-metrics.mjs";
+import { observeTurn, sessionTokenTotal, summarizeTurns } from "./turn-metrics.mjs";
 
 // node:sqlite 仍会发 ExperimentalWarning，这里只压掉这一条
 process.on("warning", (w) => {
@@ -244,8 +244,6 @@ function newScanState() {
     cumCached: 0,
     cumCacheWrite: null,
     cumOut: 0,
-    cumTotal: 0,
-    haveCumFromCount: false,
     lastIn: 0, // 最后一次调用的真实窗口占用（input_tokens 已含缓存）
     lastWindow: 0, // 运行时上报的 model_context_window
     curTurnId: null,
@@ -306,7 +304,6 @@ function feedLine(s, line) {
       s.cumIn += u.input_tokens || 0;
       s.cumCached += u.cached_input_tokens || 0;
       s.cumOut += u.output_tokens || 0;
-      s.cumTotal += u.total_tokens || 0;
       s.curTurnOut += u.output_tokens || 0;
       if (u.input_tokens) s.lastIn = u.input_tokens;
     }
@@ -322,8 +319,6 @@ function feedLine(s, line) {
         s.cumCached = u.cached_input_tokens || s.cumCached;
         s.cumCacheWrite = Number.isFinite(u.cache_write_input_tokens) && u.cache_write_input_tokens >= 0 ? u.cache_write_input_tokens : null;
         s.cumOut = u.output_tokens || s.cumOut;
-        s.cumTotal = u.total_tokens || s.cumTotal;
-        s.haveCumFromCount = true;
       } catch (e) {}
     }
     let hit2 = null;
@@ -383,6 +378,8 @@ function scanRollout(file) {
   let s = scanState.get(file);
   if (!s || st.size < s.offset) {
     s = newScanState();
+    s.rolloutThreadId = /-([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?:_[0-9a-f-]+)?\.jsonl$/i
+      .exec(path.basename(file))?.[1].toLowerCase();
     scanState.set(file, s);
   }
   if (st.size === s.offset) return s;
@@ -468,7 +465,7 @@ function readMetrics(hint, requireExact = false) {
     outputTokens: 0,
     cacheReadTokens: 0,
     cacheWriteTokens: null,
-    totalTokens: 0,
+    totalTokens: null,
     cacheHit: null,
     running: false,
     model: thread ? thread.model || "" : "",
@@ -505,7 +502,7 @@ function readMetrics(hint, requireExact = false) {
   const previous = historySummaries.get(thread.id);
   const unchanged = previous && previous.parts.length === parts.length &&
     parts.every((part, i) => part === previous.parts[i] && part.offset === previous.offsets[i]);
-  const summary = unchanged ? previous.summary : summarizeTurns(parts);
+  const summary = unchanged ? previous.summary : { ...summarizeTurns(parts), totalTokens: sessionTokenTotal(parts) };
   if (!unchanged) historySummaries.set(thread.id, {parts, offsets: parts.map(part => part.offset), summary});
   Object.assign(out, summary);
   out.contextCache = s.contextCache?.input === s.lastIn ? s.contextCache.cached : null;
@@ -514,7 +511,6 @@ function readMetrics(hint, requireExact = false) {
   out.outputTokens = s.cumOut;
   out.cacheReadTokens = s.cumCached;
   out.cacheWriteTokens = s.cumCacheWrite;
-  out.totalTokens = s.haveCumFromCount ? s.cumTotal : s.cumIn + s.cumOut;
   out.cacheHit = out.inputTokens > 0 ? Math.min(100, (out.cacheReadTokens / out.inputTokens) * 100) : null;
   out.contextUsed = s.lastIn;
   out.contextWindow = s.lastWindow;

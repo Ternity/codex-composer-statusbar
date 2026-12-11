@@ -112,7 +112,7 @@
 (function () {
   "use strict";
 
-  var VERSION = 25;
+  var VERSION = 27;
   if (window.__codexSB && window.__codexSB.version === VERSION) return;
   /* 页面上可能还挂着更早的版本（比如注入器刚升级、页面还没刷新）。
      它的定时器会继续和我们抢着改样式，所以先让它自己清理干净再装新版本。 */
@@ -161,7 +161,7 @@
       "  font:500 13px/1.15 'Segoe UI Rounded','Microsoft YaHei UI','Segoe UI',sans-serif;",
       "  font-variant-numeric:tabular-nums;",
       "  letter-spacing:.01em; white-space:nowrap;",
-      "  pointer-events:auto; cursor:pointer; user-select:none;",
+       "  pointer-events:auto; user-select:none;",
       "  color:var(--zcsb-fg);",
       /* 无背景，用同色系的柔光保证压到聊天内容上也还看得清 */
       "  text-shadow:0 1px 2px var(--zcsb-shadow), 0 0 1px var(--zcsb-shadow);",
@@ -175,8 +175,11 @@
       "#" + BAR_ID + " .cxsb-good{color:#55c98b}",
       "#" + BAR_ID + " .cxsb-warning{color:#efbd54}",
       "#" + BAR_ID + " .cxsb-critical{color:#f17175}",
-      "#" + BAR_ID + " .zcsb-seg{display:flex; align-items:center; gap:3px; padding:3px 3px;border-radius:10px;}",
-      "#" + BAR_ID + " .zcsb-sep{width:1px; height:1em; background:currentColor; opacity:.3;}",
+       "#" + BAR_ID + " .zcsb-seg,#" + BAR_ID + " .zcsb-part{display:inline-flex;align-items:center;gap:.27em;flex:none;}",
+       "#" + BAR_ID + " .zcsb-seg{gap:.45em;padding:4px .48em;border-radius:999px;transition:background-color .12s ease;}",
+       "#" + BAR_ID + " .zcsb-seg:hover{background:var(--zcsb-hover);}",
+       "#" + BAR_ID + " [data-panel]{cursor:pointer;}",
+       "#" + BAR_ID + " .zcsb-dot{opacity:.55;}",
       // 图标用 em：字号被收小时会跟着缩，不会把行撑歪
       "#" + BAR_ID + " .zcsb-ico{display:block; width:1em; height:1em; flex:0 0 auto; opacity:.8;}",
       "#" + BAR_ID + " .zcsb-num{font-weight:600;}",
@@ -196,9 +199,9 @@
       "@keyframes zcsb-rot{to{transform:rotate(360deg);}}",
       "@media (prefers-reduced-motion: reduce){#" + BAR_ID + " .zcsb-spin{animation:none;}}",
       /* 亮色主题 */
-      "#" + BAR_ID + "{--zcsb-fg:rgba(32,32,38,.88); --zcsb-shadow:rgba(255,255,255,.95);}",
+       "#" + BAR_ID + "{--zcsb-fg:rgba(32,32,38,.88); --zcsb-shadow:rgba(255,255,255,.95);--zcsb-hover:rgba(0,0,0,.08);}",
       /* 暗色主题：按 ZCode 实际背景判定 */
-      "html.zcsb-dark #" + BAR_ID + "{--zcsb-fg:rgba(242,242,247,.92); --zcsb-shadow:rgba(0,0,0,.85);}",
+       "html.zcsb-dark #" + BAR_ID + "{--zcsb-fg:rgba(242,242,247,.92); --zcsb-shadow:rgba(0,0,0,.85);--zcsb-hover:rgba(255,255,255,.13);}",
       /* 悬浮说明卡片：条本身鼠标穿透（title 弹不出来），这张卡片由 mousemove 驱动，
          同样 pointer-events:none —— 只显示，不拦截任何点击。 */
       "#" + TIP_ID + "{position:fixed; z-index:2147483647; display:none; max-width:460px;",
@@ -230,6 +233,7 @@
       "#" + TIP_ID + " button{color:inherit;background:rgba(100,150,235,.25);border:1px solid rgba(130,160,220,.4);border-radius:6px;padding:3px 10px;font:inherit;cursor:pointer}",
       "#" + TIP_ID + " .cxsb-price-msg{font-size:11px;color:#a8aab7;margin-top:6px;line-height:1.45}",
       "#" + TIP_ID + " .zcsb-tip-g{display:grid; grid-template-columns:max-content minmax(0,1fr); column-gap:12px; row-gap:4px; align-items:baseline;}",
+       "#" + TIP_ID + " .cxsb-timings{margin-top:9px;}",
       "#" + TIP_ID + " .zcsb-tip-l{opacity:.72; white-space:nowrap;}",
       "#" + TIP_ID + " .zcsb-tip-v{font-weight:600; text-align:right; white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}",
       "#" + TIP_ID + " .zcsb-tip-n{margin-top:6px; padding-top:5px; border-top:1px solid var(--zcsb-tip-line); opacity:.78; font-size:11px; line-height:1.5;}",
@@ -612,6 +616,11 @@
     })[0] || null;
   }
 
+  function contextRing(surface) {
+    return surface && Array.from(surface.querySelectorAll('[role="img"][aria-label]')).find(function (element) {
+      return /context usage|上下文用量/i.test(element.getAttribute('aria-label') || '') && element.getBoundingClientRect().width > 0;
+    });
+  }
   function layout(el) {
     if (!el) return;
     if (userHidden) { setHidden(el, true); releaseRoom(); return; }
@@ -630,11 +639,19 @@
           if (edge - gapLeft > maxGap) { maxGap = edge - gapLeft; gapRight = edge; }
           if (k < controls.length) gapLeft = Math.max(gapLeft, controls[k].right);
         }
+        var ring = contextRing(surface);
+        if (ring) {
+          gapRight = ring.getBoundingClientRect().left;
+          maxGap = gapRight - controls.reduce(function (left, control) {
+            return control.left < gapRight ? Math.max(left, control.right) : left;
+          }, sr.left + 8);
+        }
         setHidden(el, maxGap < 170);
         el.style.fontSize = maxGap < 300 ? '11px' : '12px';
         el.style.right = Math.round(window.innerWidth - gapRight + 6) + 'px';
         el.style.maxWidth = Math.max(0, maxGap - 12) + 'px';
         el.style.overflow = 'hidden';
+        if (el.scrollWidth > el.clientWidth) setHidden(el, true);
         var row = controls.find(function (r) { return r.height >= 20; });
         var rowCenter = row ? (row.top + row.bottom) / 2 : sr.bottom - 22;
         el.style.bottom = Math.round(window.innerHeight - rowCenter - el.getBoundingClientRect().height / 2) + 'px';
@@ -665,6 +682,13 @@
     if (n >= 1e6) return (n / 1e6).toFixed(n / 1e6 >= 10 ? 0 : 1) + "M";
     if (n >= 1e3) return (n / 1e3).toFixed(n / 1e3 >= 10 ? 0 : 1) + "k";
     return String(Math.round(n));
+  }
+  function fmtTotalTokens(n) {
+    if (!Number.isFinite(n) || n < 0) return "--";
+    if (n >= 1e9) return (n / 1e9).toFixed(2) + "B";
+    if (n >= 1e6) return (n / 1e6).toFixed(2) + "M";
+    if (n >= 1e3) return (n / 1e3).toFixed(2) + "k";
+    return n.toFixed(2);
   }
   function fmtInt(n) {
     if (!isFinite(n) || n < 0) return "0";
@@ -737,9 +761,7 @@
     var rates = readPrices(currentModel);
     var cost = estimateCost(m, rates);
     var speedIcon = '<span class="cxsb-icon"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8.5" r="5.5"/><path d="M8 8.5l2.4-2.4M6.4 1.5h3.2"/></svg></span>';
-    var roundsIcon = '<span class="cxsb-icon"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.4 5.2A5.8 5.8 0 0 0 3.2 4M2.6 1.9v2.8h2.8M2.6 10.8a5.8 5.8 0 0 0 10.2 1.2m.6 2.1v-2.8h-2.8"/></svg></span>';
     var cacheIcon = '<span class="cxsb-icon"><svg viewBox="0 0 16 16" aria-hidden="true"><ellipse cx="8" cy="4" rx="5" ry="2"/><path d="M3 4v7c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 7.5c0 1.1 2.2 2 5 2s5-.9 5-2"/></svg></span>';
-    var head = '<span class="zcsb-seg" data-panel="speed">' + speedIcon + ' <span class="zcsb-num">' + (m.lastOutputTps > 0 ? fmtInt(m.lastOutputTps) : '--') + '</span> tok/s</span>';
     var cacheClass = m.cacheHit == null ? '' : m.cacheHit < 80 ? ' cxsb-cache-low' : m.cacheHit < 90 ? ' cxsb-cache-mid' : ' cxsb-cache-high';
 
     /* 上下文占用：Codex 会话越跑越长会悄悄变傻，这个数比「累计 tok/s」更有用。
@@ -747,10 +769,7 @@
        到 35% 转琥珀、60% 转红 —— 和交接阈值的口径一致。 */
     var ctx = "--";
     var ctxCls = "";
-    var activeSurface = visibleComposerSurface();
-    var ring = activeSurface && Array.from(activeSurface.querySelectorAll('[role="img"][aria-label]')).find(function (element) {
-      return /context usage|上下文用量/i.test(element.getAttribute('aria-label') || '');
-    });
+    var ring = contextRing(visibleComposerSurface());
     var ringMatch = ring && /([\d.]+)\s*%/.exec(ring.getAttribute('aria-label') || '');
     var used = ringMatch ? Number(ringMatch[1]) : null;
     if (used != null && isFinite(used)) {
@@ -759,12 +778,16 @@
       ctxCls = remaining < 15 ? ' cxsb-critical' : remaining < 30 ? ' cxsb-warning' : ' cxsb-good';
     }
 
-    el.innerHTML =
-      '<span class="zcsb-seg"><span class="cxsb-icon">¥</span> ' + (cost == null ? '--' : cost.toFixed(2)) + '</span>' +
-      head +
-      '<span class="zcsb-seg">' + roundsIcon + ' ' + fmtInt(m.turns) + '轮 ' + fmtInt(m.steps) + '步</span>' +
-      '<span data-panel="context" class="zcsb-seg' + cacheClass + '">' + cacheIcon + ' ' + (m.cacheHit == null ? '--' : Math.round(m.cacheHit) + '%') + '</span>' +
-      '<span data-panel="context" class="zcsb-seg zcsb-num' + ctxCls + '">' + ctx + '</span>';
+    var markup =
+      '<span class="zcsb-seg" data-group="cost"><span class="cxsb-icon">¥</span><span>' + (cost == null ? '--' : cost.toFixed(2)) + '</span></span>' +
+      '<span class="zcsb-seg" data-panel="speed">' + speedIcon + '<span>' + fmtInt(m.turns) + '轮 ' + fmtInt(m.steps) + '步</span>' +
+      '<span class="zcsb-dot" aria-hidden="true">·</span><span><span class="zcsb-num">' + (m.lastOutputTps > 0 ? fmtInt(m.lastOutputTps) : '--') + '</span> tok/s</span></span>' +
+      '<span class="zcsb-seg" data-panel="context"><span class="zcsb-part' + cacheClass + '">' + cacheIcon + '<span>' + (m.cacheHit == null ? '--' : Math.round(m.cacheHit) + '%') + '</span></span>' +
+      '<span class="zcsb-num' + ctxCls + '">' + ctx + '</span></span>';
+    if (el._zcsbMarkup !== markup || !el.querySelector('.zcsb-seg')) {
+      el.innerHTML = markup;
+      el._zcsbMarkup = markup;
+    }
 
     /* 鼠标穿透，浏览器原生的 title 永远弹不出来；内容改由悬浮卡片展示
        （showTip，光标落进条里时出现）。之前把这段挂到 el.title 上是死代码。
@@ -774,13 +797,15 @@
     var peak = speeds.length ? Math.max.apply(null,speeds.map(function(s){return s.speed;})) : null;
     var rows = [
       ["轮次 / 步数", fmtInt(m.turns) + " / " + fmtInt(m.steps)],
-      ["累计 Token", fmtTokens(m.totalTokens)],
+      ["累计 Token", fmtTotalTokens(m.totalTokens)],
       ["上下文占用", m.contextPct == null ? "--" : m.contextPct.toFixed(1) + "% · " + fmtTokens(m.contextUsed) + " / " + fmtTokens(m.contextWindow)],
       ["最近输出速度", m.lastOutputTps > 0 ? fmtInt(m.lastOutputTps) + " tok/s" : "--"],
       ["近期平均速度", average == null ? "--" : fmtInt(average) + " tok/s"],
       ["近期峰值速度", peak == null ? "--" : fmtInt(peak) + " tok/s"],
       ["缓存命中", m.cacheHit == null ? "--" : Math.round(m.cacheHit) + "%"],
       ["预估费用", cost == null ? "单价或用量未完整提供" : "¥" + cost.toFixed(2)],
+    ];
+    var timings = [
       ["模型用时", fmtMaybe(m.modelMs)],
       ["工具用时", fmtMaybe(m.toolMs)],
       ["首 Token 延迟", m.ttftMs == null ? "--" : fmtSec1(m.ttftMs)],
@@ -795,14 +820,16 @@
       ["最近请求未缓存", hasCache ? fmtTokens(input - cache) + " · " + (100 * (input-cache) / input).toFixed(1) + "%" : "--"],
       ["消息 / 提示 / 工具等", "未记录分类"],
     ];
-    lastTip = { rows: panelKind === 'context' ? contextRows : rows, model: currentModel, context: m.contextPct, trend: m.trend || [] };
+    lastTip = { rows: panelKind === 'context' ? contextRows : rows, timings: panelKind === 'context' ? [] : timings, model: currentModel, context: m.contextPct, trend: m.trend || [] };
     lastTip.availableModels = Array.isArray(m.availableModels) ? m.availableModels : [];
     if (tipOn && !tipEditing && !pricingOpen) showTip();
     else if (tipOn && (tipEditing || pricingOpen)) {
       var tip = document.getElementById(TIP_ID);
       if (tip) {
         var valueNodes = tip.querySelectorAll('.zcsb-tip-v');
-        lastTip.rows.forEach(function (row, index) { if (valueNodes[index]) valueNodes[index].textContent = row[1]; });
+        lastTip.rows.concat(lastTip.timings).forEach(function (row, index) {
+          if (valueNodes[index]) valueNodes[index].title = valueNodes[index].textContent = row[1];
+        });
         var progress = tip.querySelector('.cxsb-progress span');
         if (progress) progress.style.width = Math.max(0, Math.min(100, m.contextPct || 0)) + '%';
         var sub = tip.querySelector('.cxsb-sub');
@@ -837,15 +864,16 @@
     if (!t || !lastTip) return;
     var html = '<div class="zcsb-tip-h">' + (panelKind === 'context' ? '上下文窗口' : esc(TIP_TITLE)) + '</div><div class="cxsb-sub">当前模型 · ' + esc(lastTip.model) + '</div>';
     if (lastTip.context != null && isFinite(lastTip.context)) html += '<div class="cxsb-progress"><span style="width:' + Math.max(0, Math.min(100,lastTip.context)) + '%"></span></div>';
-    var rows = lastTip.rows || [];
-    if (rows.length) {
-      html += '<div class="zcsb-tip-g">';
+    function grid(rows, extra) {
+      if (!rows.length) return '';
+      var markup = '<div class="zcsb-tip-g' + extra + '">';
       for (var i = 0; i < rows.length; i++) {
-        html += '<span class="zcsb-tip-l">' + esc(rows[i][0]) + "</span>" +
+        markup += '<span class="zcsb-tip-l">' + esc(rows[i][0]) + "</span>" +
                 '<span class="zcsb-tip-v" title="' + esc(rows[i][1]) + '">' + esc(rows[i][1]) + "</span>";
       }
-      html += "</div>";
+      return markup + "</div>";
     }
+    html += grid(lastTip.rows, '');
     if (panelKind === 'context') {
       t.innerHTML = html;
       t.style.display = "block";
@@ -853,6 +881,7 @@
       return;
     }
     html += '<div class="cxsb-chart"><div class="cxsb-chart-head"><span>近期吞吐与缓存</span><span data-chart-time></span></div><div class="cxsb-sub" data-chart-round></div><canvas width="552" height="104" data-cxsb-chart aria-label="按轮次显示吞吐与缓存"></canvas><div class="cxsb-legend"><span><i></i><span data-chart-speed></span></span><span><i></i><span data-chart-cache></span></span></div></div>';
+    html += grid(lastTip.timings, ' cxsb-timings');
     html += '<div class="cxsb-footer"><span>显示 / 隐藏</span><kbd>Ctrl + Alt + Shift + U</kbd></div>';
     var selected = pricingModel || lastTip.model;
     var saved = {};
@@ -1018,7 +1047,8 @@
     var bar = document.getElementById(BAR_ID), tip = document.getElementById(TIP_ID);
     if (bar && bar.contains(event.target) && !bar.classList.contains('zcsb-hidden') && !bar.classList.contains('zcsb-stale')) {
       event.preventDefault(); event.stopPropagation();
-      var nextPanel = event.target.closest('[data-panel]')?.dataset.panel || 'speed';
+      var nextPanel = event.target.closest('.zcsb-seg[data-panel]')?.dataset.panel;
+      if (!nextPanel) { if (tipOn) { tipOn = false; hideTip(); } return; }
       tipOn = !tipOn || nextPanel !== panelKind;
       panelKind = nextPanel;
       chartRound = null;

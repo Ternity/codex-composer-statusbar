@@ -6,6 +6,21 @@ await new Promise((ok,fail)=>{socket.onopen=ok;socket.onerror=fail;});
 let id=0;
 const evaluate=expression=>new Promise((ok,fail)=>{const n=++id,timer=setTimeout(()=>fail(Error('timeout')),5000);const handler=e=>{const msg=JSON.parse(e.data);if(msg.id!==n)return;clearTimeout(timer);socket.removeEventListener('message',handler);if(msg.result?.exceptionDetails)fail(Error(msg.result.exceptionDetails.text));else ok(msg.result?.result?.value);};socket.addEventListener('message',handler);socket.send(JSON.stringify({id:n,method:'Runtime.evaluate',params:{expression,returnByValue:true}}));});
 try {
- const result=await evaluate(`(() => {const bar=document.getElementById('cxsb-bar');const prices=localStorage.getItem('cxsb:prices:v1');const r=bar.getBoundingClientRect();document.dispatchEvent(new MouseEvent('mousemove',{bubbles:true,clientX:r.left+5,clientY:r.top+5}));let tip=document.getElementById('cxsb-tip');const hover=!!tip&&getComputedStyle(tip).display!=='none';bar.dispatchEvent(new MouseEvent('click',{bubbles:true,clientX:r.left+5,clientY:r.top+5}));tip=document.getElementById('cxsb-tip');const visible=!!tip&&getComputedStyle(tip).display!=='none';const text=tip?.innerText||'';const chart=!!tip?.querySelector('canvas[data-cxsb-chart]');document.body.dispatchEvent(new MouseEvent('click',{bubbles:true,clientX:5,clientY:5}));return {hover,visible,chart,average:text.includes('平均速度'),peak:text.includes('峰值速度'),latest:text.includes('最近输出速度'),closed:getComputedStyle(tip).display==='none',pricesPreserved:prices===localStorage.getItem('cxsb:prices:v1')};})()`);
- console.log(JSON.stringify(result));if(result.hover||!result.visible||!result.chart||!result.average||!result.peak||!result.latest||!result.closed||!result.pricesPreserved)process.exitCode=1;
+ const result=await evaluate(`(() => {
+   const bar=document.getElementById('cxsb-bar');
+   const prices=localStorage.getItem('cxsb:prices:v1');
+   const tipVisible=()=>!!document.querySelector('#cxsb-tip')&&getComputedStyle(document.querySelector('#cxsb-tip')).display!=='none';
+   document.body.click();
+   const [cost,speed,context]=bar.querySelectorAll('.zcsb-seg');
+   cost.click();
+   const costInert=!tipVisible();
+   speed.querySelector('.zcsb-dot').click();
+   const tip=document.querySelector('#cxsb-tip'), visible=tipVisible(), text=tip.innerText;
+   const chart=tip.querySelector('[data-cxsb-chart]');
+   const timings=tip.querySelector('.cxsb-timings');
+   const timingsBelow=!!chart&&!!timings&&!!(chart.compareDocumentPosition(timings)&Node.DOCUMENT_POSITION_FOLLOWING);
+   document.body.click();
+   return {costInert,visible,timingsBelow,ordered:cost.dataset.group==='cost'&&speed.dataset.panel==='speed'&&context.dataset.panel==='context'&&bar.children.length===3,average:text.includes('平均速度'),peak:text.includes('峰值速度'),latest:text.includes('最近输出速度'),precision:/累计 Token\\s+(?:--|[0-9]+\\.[0-9]{2}[kMB]?)/.test(text),closed:!tipVisible(),pricesPreserved:prices===localStorage.getItem('cxsb:prices:v1')};
+ })()`);
+ console.log(JSON.stringify(result));if(!Object.values(result).every(Boolean))process.exitCode=1;
 }finally{socket.close();}

@@ -1,9 +1,43 @@
 const modelItems = new Set(['Reasoning', 'AgentMessage']);
 const toolItems = new Set(['CommandExecution', 'McpToolCall', 'WebSearch', 'DynamicToolCall', 'ImageView', 'FileChange', 'CollabAgentToolCall']);
 
+function usageTotal(usage) {
+  if (Number.isSafeInteger(usage?.total_tokens) && usage.total_tokens >= 0) return usage.total_tokens;
+  const input = usage?.input_tokens, output = usage?.output_tokens;
+  return Number.isSafeInteger(input) && input >= 0 && Number.isSafeInteger(output) && output >= 0 ? input + output : null;
+}
+
+export function sessionTokenTotal(parts) {
+  // Parts are oldest first, with the currently selected rollout last. A
+  // checkpoint already includes earlier requests: never sum checkpoints.
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const part = parts[i];
+    const total = part.threadTokenTotal ?? part.legacyTokenTotal;
+    if (total != null) return total;
+    // A newer file with request data but no checkpoint requires the fallback.
+    if ([...part.timeline.values()].some(turn => turn.requests.size)) break;
+  }
+  const requests = new Map();
+  for (const part of parts) for (const turn of part.timeline.values()) {
+    for (const [id, usage] of turn.requests) requests.set(id, usage);
+  }
+  const totals = [...requests.values()].map(usageTotal);
+  return totals.length && totals.every(total => total != null) ? totals.reduce((sum, total) => sum + total, 0) : null;
+}
+
 export function observeTurn(state, record) {
   const payload = record.payload || {};
   const type = record.type === 'event_msg' ? payload.type : record.type;
+  if (type === 'token_usage_record') {
+    const owner = typeof payload.thread_id === 'string' ? payload.thread_id.toLowerCase() : null;
+    if (owner && state.rolloutThreadId && owner !== state.rolloutThreadId) return;
+    if (owner && owner === state.rolloutThreadId) {
+      state.threadTokenTotal = usageTotal(payload.thread_token_usage) ?? state.threadTokenTotal;
+    }
+  }
+  if (type === 'token_count') {
+    state.legacyTokenTotal = usageTotal(payload.info?.total_token_usage) ?? state.legacyTokenTotal;
+  }
   const time = Date.parse(record.timestamp) || 0;
   if (type === 'task_started') state.activeTurn = payload.turn_id;
   const id = payload.turn_id || state.activeTurn;

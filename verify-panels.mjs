@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
+import { globSync, readFileSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
+import path from 'node:path';
 
 const pages = await (await fetch('http://127.0.0.1:9224/json/list')).json();
 const page = pages.find(page => page.type === 'page' && page.url.startsWith('app://-/index.html'));
@@ -33,6 +36,24 @@ async function evaluate(fn) {
   return (await call('Runtime.evaluate', {expression:'(' + fn.toString() + ')()', returnByValue:true})).result.value;
 }
 try {
+  await call('DOM.enable', {});
+  await call('CSS.enable', {});
+  const {root} = await call('DOM.getDocument', {});
+  async function highlight(index) {
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const {nodeIds} = await call('DOM.querySelectorAll', {nodeId:root.nodeId, selector:'#cxsb-bar > .zcsb-seg'});
+      for (const [i, nodeId] of nodeIds.entries()) {
+        await call('CSS.forcePseudoState', {nodeId, forcedPseudoClasses:i === index ? ['hover'] : []});
+      }
+      const colors = await evaluate(() => [...document.querySelector('#cxsb-bar').children].map(el => {
+        getComputedStyle(el).backgroundColor;
+        el.getAnimations().forEach(animation => animation.finish());
+        return getComputedStyle(el).backgroundColor !== 'rgba(0, 0, 0, 0)';
+      }));
+      if (colors.length === 3 && colors.every((on, i) => on === (i === index))) return;
+    }
+    assert.fail('Each group must highlight independently');
+  }
   const data = await evaluate(() => {
     const bar = document.getElementById('cxsb-bar');
     document.body.click();
@@ -55,21 +76,91 @@ try {
   assert.match(data.context, /上下文窗口[\s\S]*缓存复用[\s\S]*最近请求未缓存/);
   assert(data.noChart);
   console.log('PASS: hover selects different rounds; speed and context open independently');
+  const groups = await evaluate(() => {
+    document.body.click();
+    const bar = document.querySelector('#cxsb-bar');
+    const rect = bar.getBoundingClientRect();
+    const ring = [...document.querySelectorAll('[data-composer-surface-variant] [role=img][aria-label]')]
+      .find(el => /context usage|上下文用量/i.test(el.getAttribute('aria-label')) && el.getBoundingClientRect().width);
+    const points = [...bar.children].map(el => {
+      const r = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint((r.left+r.right)/2, (r.top+r.bottom)/2));
+    });
+    return { points, ringGap: ring ? ring.getBoundingClientRect().left - rect.right : null };
+  });
+  assert.equal(groups.points.length, 3);
+  assert(groups.points.every(Boolean), 'All three groups must be pointer targets in the actual window');
+  if (groups.ringGap !== null) assert(groups.ringGap >= 3 && groups.ringGap <= 9);
+  await call('Input.dispatchMouseEvent', {type:'mouseMoved', x:3, y:3});
+  for (let i = 0; i < 3; i++) {
+    await highlight(i);
+    assert.equal(await evaluate(() => getComputedStyle(document.getElementById('cxsb-tip')).display), 'none');
+  }
+  console.log('PASS: three independent hover pills, no hover popup, native ring spacing');
+  if (process.argv.includes('--live-usage')) {
+    const metrics = await evaluate(() => {
+      const {sessionId, totalTokens} = JSON.parse(localStorage.getItem('cxsb:last'));
+      return {sessionId, totalTokens};
+    });
+    assert.match(metrics.sessionId, /^[a-f0-9-]{36}$/i);
+    const root = process.env.CXSB_CODEX_HOME || path.join(homedir(), '.codex');
+    const files = globSync(['sessions/**/*.jsonl','archived_sessions/**/*.jsonl'], {cwd:root})
+      .filter(file => file.includes(metrics.sessionId)).map(file => path.join(root,file))
+      .sort((a,b) => statSync(b).mtimeMs - statSync(a).mtimeMs);
+    assert(files.length, 'Current Codex rollout must exist');
+    const snapshots = [];
+    for (const line of readFileSync(files[0], 'utf8').split('\n')) {
+      if (!line.includes('"type":"token_usage_record"')) continue;
+      let event;
+      try { event = JSON.parse(line); } catch { continue; }
+      const value = event.payload?.thread_token_usage?.total_tokens;
+      if (event.type === 'token_usage_record' && event.payload.thread_id === metrics.sessionId && Number.isSafeInteger(value)) snapshots.push(value);
+    }
+    // The daemon polls the file, so the most recent request can land during verification.
+    assert(snapshots.slice(-3).includes(metrics.totalTokens), 'Live metric must match a recent native checkpoint');
+    console.log('PASS: live cumulative Token matches a Codex checkpoint for the selected conversation');
+  }
   if (process.argv.includes('--screenshots')) {
-    for (const kind of ['speed', 'context']) {
+    await highlight(1);
+    const composer = await evaluate(() => {
+      const bar = document.querySelector('#cxsb-bar'), r = bar.getBoundingClientRect();
+      const surface = [...document.querySelectorAll('[data-composer-surface-variant]')].find(el => {
+        const rect = el.getBoundingClientRect();
+        return rect.left <= r.left && rect.right >= r.right && rect.bottom >= r.bottom;
+      });
+      const box = surface.getBoundingClientRect();
+      const amount = bar.querySelector('[data-group=cost] > span:last-child');
+      const original = amount.textContent;
+      amount.textContent = '--';
+      amount.dataset.demoOriginal = original;
+      const x = Math.max(box.left, r.left - 14), y = r.top - 3;
+      return {x,y,width:Math.min(box.right, r.right + 30)-x,height:r.height+6,scale:1};
+    });
+    const composerImage = await call('Page.captureScreenshot', {format:'png', clip:composer});
+    await writeFile(new URL('./docs/images/composer.png', import.meta.url), Buffer.from(composerImage.data, 'base64'));
+    await evaluate(() => {
+      const amount = document.querySelector('#cxsb-bar [data-demo-original]');
+      if (amount) { amount.textContent = amount.dataset.demoOriginal; delete amount.dataset.demoOriginal; }
+    });
+    await highlight(-1);
+    for (const kind of ['speed', 'context', 'pricing']) {
       const result = await call('Runtime.evaluate', {
         expression:`(() => {
           document.body.click();
-          document.querySelector('#cxsb-bar [data-panel=${kind}]').click();
+          document.querySelector('#cxsb-bar [data-panel=${kind === 'context' ? 'context' : 'speed'}]').click();
           const tip = document.getElementById('cxsb-tip');
+          if (${kind === 'pricing'}) tip.querySelector('[data-toggle-prices]').click();
           tip.style.left = '12px'; tip.style.top = '12px';
           const copy = tip.cloneNode(true);
           copy.id = tip.id;
           copy.setAttribute('data-cxsb-demo', '');
           copy.querySelector('.cxsb-sub').textContent = '当前模型 · gpt-demo';
-          const sample = ${JSON.stringify(kind)} === 'speed'
-            ? ['8 / 183','9.9M','18.1% · 158k / 872k','156 tok/s','142 tok/s','190 tok/s','89%','¥3.64','12分35秒','20分43秒','2.6s']
+          const sample = ${JSON.stringify(kind)} !== 'context'
+            ? ['8 / 183','9.90M','18.1% · 158k / 872k','156 tok/s','142 tok/s','190 tok/s','89%','¥3.64','12 分 35 秒','20 分 43 秒','2.6s']
             : ['18.1% · 158k / 872k','714k','157k · 99.3%','1.1k · 0.7%','未记录分类'];
+          copy.querySelectorAll('input').forEach(input => { input.value = ''; });
+          copy.querySelector('[data-price-model]')?.replaceChildren(new Option('GPT Demo','gpt-demo'));
+          if (${kind === 'pricing'}) copy.querySelectorAll('.zcsb-tip-h,.cxsb-sub,.cxsb-progress,.zcsb-tip-g,.cxsb-chart,.cxsb-footer').forEach(el => el.remove());
           copy.querySelectorAll('.zcsb-tip-v').forEach((row, i) => {
             row.textContent = sample[i]; row.title = sample[i];
           });
@@ -115,13 +206,15 @@ try {
         returnByValue:true
       });
       const image = await call('Page.captureScreenshot', {format:'png', clip:result.result.value});
-      await writeFile(new URL('./docs/images/' + (kind === 'speed' ? 'statistics.png' : 'context.png'), import.meta.url), Buffer.from(image.data, 'base64'));
+      await writeFile(new URL('./docs/images/' + ({speed:'statistics', context:'context', pricing:'pricing'}[kind]) + '.png', import.meta.url), Buffer.from(image.data, 'base64'));
       await evaluate(() => document.querySelector('[data-cxsb-demo]')?.remove());
     }
   }
 } finally {
   await evaluate(() => {
     document.querySelector('[data-cxsb-demo]')?.remove();
+    const amount = document.querySelector('#cxsb-bar [data-demo-original]');
+    if (amount) { amount.textContent = amount.dataset.demoOriginal; delete amount.dataset.demoOriginal; }
     document.body.click();
   }).catch(() => {});
   socket.close();
