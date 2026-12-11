@@ -13,14 +13,18 @@ try {
    document.body.click();
    const [cost,speed,context]=bar.querySelectorAll('.zcsb-seg');
    cost.click();
-   const costInert=!tipVisible();
+   const pricing=document.querySelector('#cxsb-tip');
+   const pricingOpen=tipVisible()&&pricing.querySelectorAll('[data-price]').length===4;
+   cost.click();
+   const pricingClosed=!tipVisible();
+   cost.click();
    speed.querySelector('.zcsb-dot').click();
    const tip=document.querySelector('#cxsb-tip'), visible=tipVisible(), text=tip.innerText;
    const chart=tip.querySelector('[data-cxsb-chart]');
    const timings=tip.querySelector('.cxsb-timings');
    const timingsBelow=!!chart&&!!timings&&!!(chart.compareDocumentPosition(timings)&Node.DOCUMENT_POSITION_FOLLOWING);
    document.body.click();
-   return {costInert,visible,timingsBelow,ordered:cost.dataset.group==='cost'&&speed.dataset.panel==='speed'&&context.dataset.panel==='context'&&bar.children.length===3,average:text.includes('平均速度'),peak:text.includes('峰值速度'),latest:text.includes('最近输出速度'),precision:/累计 Token\\s+(?:--|[0-9]+\\.[0-9]{2}[kMB]?)/.test(text),closed:!tipVisible(),pricesPreserved:prices===localStorage.getItem('cxsb:prices:v1')};
+   return {pricingOpen,pricingClosed,pricingSeparate:!tip.querySelector('[data-price-model]'),visible,timingsBelow,ordered:cost.dataset.panel==='pricing'&&speed.dataset.panel==='speed'&&context.dataset.panel==='context'&&bar.children.length===3,average:text.includes('平均速度'),peak:text.includes('峰值速度'),latest:text.includes('最近输出速度'),precision:/累计 Token\\s+(?:--|[0-9]+\\.[0-9]{2}[kMB]?)/.test(text),closed:!tipVisible(),pricesPreserved:prices===localStorage.getItem('cxsb:prices:v1')};
  })()`);
  console.log(JSON.stringify(result));if(!Object.values(result).every(Boolean))process.exitCode=1;
 }finally{socket.close();}

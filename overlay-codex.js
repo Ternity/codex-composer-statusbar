@@ -112,7 +112,7 @@
 (function () {
   "use strict";
 
-  var VERSION = 27;
+  var VERSION = 28;
   if (window.__codexSB && window.__codexSB.version === VERSION) return;
   /* 页面上可能还挂着更早的版本（比如注入器刚升级、页面还没刷新）。
      它的定时器会继续和我们抢着改样式，所以先让它自己清理干净再装新版本。 */
@@ -225,8 +225,6 @@
       "#" + TIP_ID + " .cxsb-legend span+span i{background:var(--cxsb-cache)}",
       "#" + TIP_ID + " .cxsb-footer{margin-top:8px}",
       "#" + TIP_ID + " .cxsb-footer kbd{font:inherit}",
-      "#" + TIP_ID + " .cxsb-prices{margin-top:10px;padding-top:8px;border-top:1px solid var(--zcsb-tip-line)}",
-      "#" + TIP_ID + " .cxsb-prices-toggle{display:flex;justify-content:space-between;align-items:center;width:100%;background:transparent;border:0;padding:4px 0;text-align:left;font-weight:600}",
       "#" + TIP_ID + " .cxsb-price-row{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:5px}",
       "#" + TIP_ID + " input{width:75px;box-sizing:border-box;color:inherit;background:rgba(130,130,145,.12);border:1px solid rgba(130,130,145,.3);border-radius:5px;padding:3px 5px;text-align:right;font:inherit}",
       "#" + TIP_ID + " select,#" + TIP_ID + " input[data-model-name]{width:100%;box-sizing:border-box;color:inherit;background:var(--zcsb-tip-bg);border:1px solid rgba(130,130,145,.45);border-radius:6px;padding:5px;text-align:left;font:inherit;margin-top:5px}",
@@ -720,8 +718,6 @@
     });
   }
   var PRICE_KEY = "cxsb:prices:v1";
-  var tipEditing = false;
-  var pricingOpen = false;
   var pricingModel = null;
   function readPrices(model) {
     try { return JSON.parse(localStorage.getItem(PRICE_KEY) || '{}')[model] || {}; } catch (e) { return {}; }
@@ -779,7 +775,7 @@
     }
 
     var markup =
-      '<span class="zcsb-seg" data-group="cost"><span class="cxsb-icon">¥</span><span>' + (cost == null ? '--' : cost.toFixed(2)) + '</span></span>' +
+      '<span class="zcsb-seg" data-panel="pricing"><span class="cxsb-icon">¥</span><span>' + (cost == null ? '--' : cost.toFixed(2)) + '</span></span>' +
       '<span class="zcsb-seg" data-panel="speed">' + speedIcon + '<span>' + fmtInt(m.turns) + '轮 ' + fmtInt(m.steps) + '步</span>' +
       '<span class="zcsb-dot" aria-hidden="true">·</span><span><span class="zcsb-num">' + (m.lastOutputTps > 0 ? fmtInt(m.lastOutputTps) : '--') + '</span> tok/s</span></span>' +
       '<span class="zcsb-seg" data-panel="context"><span class="zcsb-part' + cacheClass + '">' + cacheIcon + '<span>' + (m.cacheHit == null ? '--' : Math.round(m.cacheHit) + '%') + '</span></span>' +
@@ -822,19 +818,13 @@
     ];
     lastTip = { rows: panelKind === 'context' ? contextRows : rows, timings: panelKind === 'context' ? [] : timings, model: currentModel, context: m.contextPct, trend: m.trend || [] };
     lastTip.availableModels = Array.isArray(m.availableModels) ? m.availableModels : [];
-    if (tipOn && !tipEditing && !pricingOpen) showTip();
-    else if (tipOn && (tipEditing || pricingOpen)) {
+    if (tipOn) {
       var tip = document.getElementById(TIP_ID);
-      if (tip) {
-        var valueNodes = tip.querySelectorAll('.zcsb-tip-v');
-        lastTip.rows.concat(lastTip.timings).forEach(function (row, index) {
-          if (valueNodes[index]) valueNodes[index].title = valueNodes[index].textContent = row[1];
-        });
-        var progress = tip.querySelector('.cxsb-progress span');
-        if (progress) progress.style.width = Math.max(0, Math.min(100, m.contextPct || 0)) + '%';
-        var sub = tip.querySelector('.cxsb-sub');
-        if (sub) sub.textContent = '当前模型 · ' + currentModel;
-        updateTrend(tip);
+      // Keep unsaved edits when new metrics arrive.
+      if (panelKind === 'pricing' && tip && tip.style.display === 'block' && tip.querySelector('[data-price-model]')) {
+        positionTip(tip);
+      } else {
+        showTip();
       }
     }
 
@@ -862,6 +852,12 @@
   function showTip() {
     var t = tipEl();
     if (!t || !lastTip) return;
+    if (panelKind === 'pricing') {
+      t.innerHTML = pricingPanelMarkup();
+      t.style.display = "block";
+      positionTip(t);
+      return;
+    }
     var html = '<div class="zcsb-tip-h">' + (panelKind === 'context' ? '上下文窗口' : esc(TIP_TITLE)) + '</div><div class="cxsb-sub">当前模型 · ' + esc(lastTip.model) + '</div>';
     if (lastTip.context != null && isFinite(lastTip.context)) html += '<div class="cxsb-progress"><span style="width:' + Math.max(0, Math.min(100,lastTip.context)) + '%"></span></div>';
     function grid(rows, extra) {
@@ -883,29 +879,32 @@
     html += '<div class="cxsb-chart"><div class="cxsb-chart-head"><span>近期吞吐与缓存</span><span data-chart-time></span></div><div class="cxsb-sub" data-chart-round></div><canvas width="552" height="104" data-cxsb-chart aria-label="按轮次显示吞吐与缓存"></canvas><div class="cxsb-legend"><span><i></i><span data-chart-speed></span></span><span><i></i><span data-chart-cache></span></span></div></div>';
     html += grid(lastTip.timings, ' cxsb-timings');
     html += '<div class="cxsb-footer"><span>显示 / 隐藏</span><kbd>Ctrl + Alt + Shift + U</kbd></div>';
-    var selected = pricingModel || lastTip.model;
-    var saved = {};
-    try { saved = JSON.parse(localStorage.getItem(PRICE_KEY) || '{}'); } catch (e) {}
-    var models = (lastTip.availableModels || []).map(function(value) { return typeof value === 'string' ? {id:value,label:value} : value; }).filter(function(value) { return value && typeof value.id === 'string'; });
-    if (!models.length && lastTip.model !== 'unknown') models = [{id:lastTip.model,label:lastTip.model}];
-    if (selected !== '__custom__' && !models.some(function(model) { return model.id === selected; })) selected = lastTip.model;
-    var rates = selected === '__custom__' ? {} : readPrices(selected);
-    html += '<div class="cxsb-prices"><button type="button" class="cxsb-prices-toggle" data-toggle-prices aria-expanded="' + pricingOpen + '"><span>计价设置 · ¥ / 百万 tokens</span><span>' + (pricingOpen ? '⌃' : '⌄') + '</span></button>';
-    if (pricingOpen) {
-      html += '<label class="cxsb-price-msg">选择要设置的模型<select data-price-model>';
-      models.forEach(function(model) { var label = model.label && model.label !== model.id ? model.label : model.id.replace(/^gpt-/, '').replace(/-/g, ' ').replace(/\b\w/g, function(c) { return c.toUpperCase(); }); html += '<option value="' + esc(model.id) + '"' + (selected === model.id ? ' selected' : '') + '>' + esc(label) + '</option>'; });
-      html += '</select></label>';
-      [['input','输入'],['output','输出'],['cached','缓存读取'],['write','缓存创建']].forEach(function(field) {
-        var value = typeof rates[field[0]] === 'number' ? rates[field[0]] : '';
-        html += '<label class="cxsb-price-row"><span>' + field[1] + '</span><input type="number" min="0" step="any" inputmode="decimal" data-price="' + field[0] + '" value="' + esc(value) + '" placeholder="未设置"></label>';
-      });
-      html += '<div class="cxsb-price-row"><span>每个模型单独保存</span><button type="button" data-save-prices>保存</button></div><div class="cxsb-price-msg">输入按总输入扣除缓存读取和创建计算。创建量为 Codex 记录值，0 不保证上游实际没有创建；混用模型、价格变化或中转站口径不同会产生偏差。</div><div class="cxsb-price-msg" data-price-status></div>';
-    }
-    html += '</div>';
     t.innerHTML = html;
     t.style.display = "block";
     updateTrend(t);
     positionTip(t);
+  }
+  function pricingPanelMarkup() {
+    var models = (lastTip.availableModels || []).map(function(value) { return typeof value === 'string' ? {id:value,label:value} : value; }).filter(function(value) { return value && typeof value.id === 'string'; });
+    if (lastTip.model !== 'unknown' && !models.some(function (model) { return model.id === lastTip.model; })) {
+      models.unshift({id:lastTip.model,label:lastTip.model});
+    }
+    var selected = pricingModel || lastTip.model;
+    if (!models.some(function (model) { return model.id === selected; })) selected = models[0]?.id;
+    var rates = selected ? readPrices(selected) : {};
+    var html = '<div class="zcsb-tip-h">计价设置</div><div class="cxsb-sub">¥ / 百万 Token</div>';
+    html += '<label class="cxsb-price-msg">选择模型<select data-price-model>';
+    models.forEach(function (model) {
+      var label = model.label && model.label !== model.id ? model.label : model.id.replace(/^gpt-/, '').replace(/-/g, ' ').replace(/\b\w/g, function (c) { return c.toUpperCase(); });
+      html += '<option value="' + esc(model.id) + '"' + (selected === model.id ? ' selected' : '') + '>' + esc(label) + '</option>';
+    });
+    html += '</select></label>';
+    [['input','输入'],['output','输出'],['cached','缓存读取'],['write','缓存创建']].forEach(function (field) {
+      var value = typeof rates[field[0]] === 'number' ? rates[field[0]] : '';
+      html += '<label class="cxsb-price-row"><span>' + field[1] + '</span><input type="number" min="0" step="any" inputmode="decimal" data-price="' + field[0] + '" value="' + esc(value) + '" placeholder="未设置"></label>';
+    });
+    html += '<div class="cxsb-price-row"><span>每个模型单独保存</span><button type="button" data-save-prices>保存</button></div><div class="cxsb-price-msg">输入按总输入扣除缓存读取和创建计算。创建量为 Codex 记录值，0 不保证上游实际没有创建；混用模型、价格变化或中转站口径不同会产生偏差。</div><div class="cxsb-price-msg" data-price-status></div>';
+    return html;
   }
   function updateTrend(tip) {
     var canvas = tip.querySelector('[data-cxsb-chart]');
@@ -976,9 +975,7 @@
   function hideTip() {
     var t = document.getElementById(TIP_ID);
     if (t) t.style.display = "none";
-    pricingOpen = false;
     pricingModel = null;
-    tipEditing = false;
   }
   function tipEl() {
     var t = document.getElementById(TIP_ID);
@@ -999,20 +996,12 @@
         chartRound = null;
         updateTrend(t);
       });
-      t.addEventListener('focusin', function () { tipEditing = true; });
-      t.addEventListener('focusout', function () { setTimeout(function () { tipEditing = t.contains(document.activeElement); }, 0); });
       t.addEventListener('change', function (event) {
         if (!event.target.matches('[data-price-model]')) return;
         pricingModel = event.target.value;
         showTip();
       });
       t.addEventListener('click', function (event) {
-        if (event.target.closest('[data-toggle-prices]')) {
-          pricingOpen = !pricingOpen;
-          if (!pricingOpen) pricingModel = null;
-          showTip();
-          return;
-        }
         if (!event.target.closest('[data-save-prices]')) return;
         var picker = t.querySelector('[data-price-model]');
         var model = picker && picker.value;
@@ -1027,13 +1016,12 @@
           return true;
         });
         var status = t.querySelector('[data-price-status]');
-        if (!valid || model === '__proto__' || model === 'constructor' || model === 'prototype') { status.textContent = '请选择或输入模型名，并填写四项非负单价；免费请输入 0。'; return; }
+        if (!valid || model === '__proto__' || model === 'constructor' || model === 'prototype') { status.textContent = '请选择模型并填写四项非负单价，免费请输入 0。'; return; }
         try {
           var all = JSON.parse(localStorage.getItem(PRICE_KEY) || '{}');
           all[model] = next;
           localStorage.setItem(PRICE_KEY, JSON.stringify(all));
           pricingModel = model;
-          tipEditing = false;
           render(last);
           showTip();
           t.querySelector('[data-price-status]').textContent = '已保存；费用为估算值。';

@@ -91,7 +91,11 @@ try {
   assert.equal(groups.points.length, 3);
   assert(groups.points.every(Boolean), 'All three groups must be pointer targets in the actual window');
   if (groups.ringGap !== null) assert(groups.ringGap >= 3 && groups.ringGap <= 9);
-  await call('Input.dispatchMouseEvent', {type:'mouseMoved', x:3, y:3});
+  // Some Electron windows do not acknowledge synthetic pointer movement. The
+  // computed hover styles below still verify all three groups independently.
+  await call('Input.dispatchMouseEvent', {type:'mouseMoved', x:3, y:3}).catch(error => {
+    if (error.message !== 'Input.dispatchMouseEvent timed out') throw error;
+  });
   for (let i = 0; i < 3; i++) {
     await highlight(i);
     assert.equal(await evaluate(() => getComputedStyle(document.getElementById('cxsb-tip')).display), 'none');
@@ -129,7 +133,7 @@ try {
         return rect.left <= r.left && rect.right >= r.right && rect.bottom >= r.bottom;
       });
       const box = surface.getBoundingClientRect();
-      const amount = bar.querySelector('[data-group=cost] > span:last-child');
+      const amount = bar.querySelector('[data-panel=pricing] > span:last-child');
       const original = amount.textContent;
       amount.textContent = '--';
       amount.dataset.demoOriginal = original;
@@ -147,20 +151,18 @@ try {
       const result = await call('Runtime.evaluate', {
         expression:`(() => {
           document.body.click();
-          document.querySelector('#cxsb-bar [data-panel=${kind === 'context' ? 'context' : 'speed'}]').click();
+          document.querySelector('#cxsb-bar [data-panel=${kind}]').click();
           const tip = document.getElementById('cxsb-tip');
-          if (${kind === 'pricing'}) tip.querySelector('[data-toggle-prices]').click();
           tip.style.left = '12px'; tip.style.top = '12px';
           const copy = tip.cloneNode(true);
           copy.id = tip.id;
           copy.setAttribute('data-cxsb-demo', '');
-          copy.querySelector('.cxsb-sub').textContent = '当前模型 · gpt-demo';
+          if (${kind !== 'pricing'}) copy.querySelector('.cxsb-sub').textContent = '当前模型 · gpt-demo';
           const sample = ${JSON.stringify(kind)} !== 'context'
             ? ['8 / 183','9.90M','18.1% · 158k / 872k','156 tok/s','142 tok/s','190 tok/s','89%','¥3.64','12 分 35 秒','20 分 43 秒','2.6s']
             : ['18.1% · 158k / 872k','714k','157k · 99.3%','1.1k · 0.7%','未记录分类'];
           copy.querySelectorAll('input').forEach(input => { input.value = ''; });
           copy.querySelector('[data-price-model]')?.replaceChildren(new Option('GPT Demo','gpt-demo'));
-          if (${kind === 'pricing'}) copy.querySelectorAll('.zcsb-tip-h,.cxsb-sub,.cxsb-progress,.zcsb-tip-g,.cxsb-chart,.cxsb-footer').forEach(el => el.remove());
           copy.querySelectorAll('.zcsb-tip-v').forEach((row, i) => {
             row.textContent = sample[i]; row.title = sample[i];
           });
