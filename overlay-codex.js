@@ -112,7 +112,7 @@
 (function () {
   "use strict";
 
-  var VERSION = 23;
+  var VERSION = 25;
   if (window.__codexSB && window.__codexSB.version === VERSION) return;
   /* 页面上可能还挂着更早的版本（比如注入器刚升级、页面还没刷新）。
      它的定时器会继续和我们抢着改样式，所以先让它自己清理干净再装新版本。 */
@@ -132,6 +132,8 @@
      tipOn 记录光标当前是否停在条上（悬浮卡片开关） */
   var lastTip = null;
   var tipOn = false;
+  var panelKind = 'speed';
+  var chartRound = null;
 
   /* 刷新页面后守护进程可能要过一会儿才推下一轮指标。
      这里把上一轮指标存在本地，重载后先按旧值画出来，避免中间空一段。 */
@@ -737,7 +739,7 @@
     var speedIcon = '<span class="cxsb-icon"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8.5" r="5.5"/><path d="M8 8.5l2.4-2.4M6.4 1.5h3.2"/></svg></span>';
     var roundsIcon = '<span class="cxsb-icon"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.4 5.2A5.8 5.8 0 0 0 3.2 4M2.6 1.9v2.8h2.8M2.6 10.8a5.8 5.8 0 0 0 10.2 1.2m.6 2.1v-2.8h-2.8"/></svg></span>';
     var cacheIcon = '<span class="cxsb-icon"><svg viewBox="0 0 16 16" aria-hidden="true"><ellipse cx="8" cy="4" rx="5" ry="2"/><path d="M3 4v7c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 7.5c0 1.1 2.2 2 5 2s5-.9 5-2"/></svg></span>';
-    var head = '<span class="zcsb-seg">' + speedIcon + ' <span class="zcsb-num">' + (m.lastOutputTps > 0 ? fmtInt(m.lastOutputTps) : '--') + '</span> tok/s</span>';
+    var head = '<span class="zcsb-seg" data-panel="speed">' + speedIcon + ' <span class="zcsb-num">' + (m.lastOutputTps > 0 ? fmtInt(m.lastOutputTps) : '--') + '</span> tok/s</span>';
     var cacheClass = m.cacheHit == null ? '' : m.cacheHit < 80 ? ' cxsb-cache-low' : m.cacheHit < 90 ? ' cxsb-cache-mid' : ' cxsb-cache-high';
 
     /* 上下文占用：Codex 会话越跑越长会悄悄变傻，这个数比「累计 tok/s」更有用。
@@ -761,8 +763,8 @@
       '<span class="zcsb-seg"><span class="cxsb-icon">¥</span> ' + (cost == null ? '--' : cost.toFixed(2)) + '</span>' +
       head +
       '<span class="zcsb-seg">' + roundsIcon + ' ' + fmtInt(m.turns) + '轮 ' + fmtInt(m.steps) + '步</span>' +
-      '<span class="zcsb-seg' + cacheClass + '">' + cacheIcon + ' ' + (m.cacheHit == null ? '--' : Math.round(m.cacheHit) + '%') + '</span>' +
-      '<span class="zcsb-seg zcsb-num' + ctxCls + '">' + ctx + '</span>';
+      '<span data-panel="context" class="zcsb-seg' + cacheClass + '">' + cacheIcon + ' ' + (m.cacheHit == null ? '--' : Math.round(m.cacheHit) + '%') + '</span>' +
+      '<span data-panel="context" class="zcsb-seg zcsb-num' + ctxCls + '">' + ctx + '</span>';
 
     /* 鼠标穿透，浏览器原生的 title 永远弹不出来；内容改由悬浮卡片展示
        （showTip，光标落进条里时出现）。之前把这段挂到 el.title 上是死代码。
@@ -779,20 +781,33 @@
       ["近期峰值速度", peak == null ? "--" : fmtInt(peak) + " tok/s"],
       ["缓存命中", m.cacheHit == null ? "--" : Math.round(m.cacheHit) + "%"],
       ["预估费用", cost == null ? "单价或用量未完整提供" : "¥" + cost.toFixed(2)],
+      ["模型用时", fmtMaybe(m.modelMs)],
+      ["工具用时", fmtMaybe(m.toolMs)],
+      ["首 Token 延迟", m.ttftMs == null ? "--" : fmtSec1(m.ttftMs)],
     ];
-    lastTip = { rows: rows, model: currentModel, context: m.contextPct, speedSamples: speeds, cacheSamples: m.cacheSamples || [] };
+    var cache = m.contextCache;
+    var input = m.contextUsed;
+    var hasCache = Number.isFinite(cache) && cache >= 0 && cache <= input && input > 0;
+    var contextRows = [
+      ["已用", m.contextPct == null ? "--" : m.contextPct.toFixed(1) + "% · " + fmtTokens(input) + " / " + fmtTokens(m.contextWindow)],
+      ["剩余空间", m.contextPct == null ? "--" : fmtTokens(Math.max(0, m.contextWindow - input))],
+      ["缓存复用", hasCache ? fmtTokens(cache) + " · " + (100 * cache / input).toFixed(1) + "%" : "--"],
+      ["最近请求未缓存", hasCache ? fmtTokens(input - cache) + " · " + (100 * (input-cache) / input).toFixed(1) + "%" : "--"],
+      ["消息 / 提示 / 工具等", "未记录分类"],
+    ];
+    lastTip = { rows: panelKind === 'context' ? contextRows : rows, model: currentModel, context: m.contextPct, trend: m.trend || [] };
     lastTip.availableModels = Array.isArray(m.availableModels) ? m.availableModels : [];
     if (tipOn && !tipEditing && !pricingOpen) showTip();
     else if (tipOn && (tipEditing || pricingOpen)) {
       var tip = document.getElementById(TIP_ID);
       if (tip) {
         var valueNodes = tip.querySelectorAll('.zcsb-tip-v');
-        rows.forEach(function (row, index) { if (valueNodes[index]) valueNodes[index].textContent = row[1]; });
+        lastTip.rows.forEach(function (row, index) { if (valueNodes[index]) valueNodes[index].textContent = row[1]; });
         var progress = tip.querySelector('.cxsb-progress span');
         if (progress) progress.style.width = Math.max(0, Math.min(100, m.contextPct || 0)) + '%';
         var sub = tip.querySelector('.cxsb-sub');
         if (sub) sub.textContent = '当前模型 · ' + currentModel;
-        drawChart(tip.querySelector('[data-cxsb-chart]'), speeds, lastTip.cacheSamples);
+        updateTrend(tip);
       }
     }
 
@@ -820,7 +835,7 @@
   function showTip() {
     var t = tipEl();
     if (!t || !lastTip) return;
-    var html = '<div class="zcsb-tip-h">' + esc(TIP_TITLE) + '</div><div class="cxsb-sub">当前模型 · ' + esc(lastTip.model) + '</div>';
+    var html = '<div class="zcsb-tip-h">' + (panelKind === 'context' ? '上下文窗口' : esc(TIP_TITLE)) + '</div><div class="cxsb-sub">当前模型 · ' + esc(lastTip.model) + '</div>';
     if (lastTip.context != null && isFinite(lastTip.context)) html += '<div class="cxsb-progress"><span style="width:' + Math.max(0, Math.min(100,lastTip.context)) + '%"></span></div>';
     var rows = lastTip.rows || [];
     if (rows.length) {
@@ -831,7 +846,13 @@
       }
       html += "</div>";
     }
-    html += '<div class="cxsb-chart"><div class="cxsb-chart-head"><span>近期吞吐与缓存</span><span>各最多 30 个样本</span></div><canvas width="552" height="104" data-cxsb-chart title="各曲线按自身样本顺序排列"></canvas><div class="cxsb-legend"><span><i></i>速度 (tok/s)</span><span><i></i>缓存命中率 (%)</span></div></div>';
+    if (panelKind === 'context') {
+      t.innerHTML = html;
+      t.style.display = "block";
+      positionTip(t);
+      return;
+    }
+    html += '<div class="cxsb-chart"><div class="cxsb-chart-head"><span>近期吞吐与缓存</span><span data-chart-time></span></div><div class="cxsb-sub" data-chart-round></div><canvas width="552" height="104" data-cxsb-chart aria-label="按轮次显示吞吐与缓存"></canvas><div class="cxsb-legend"><span><i></i><span data-chart-speed></span></span><span><i></i><span data-chart-cache></span></span></div></div>';
     html += '<div class="cxsb-footer"><span>显示 / 隐藏</span><kbd>Ctrl + Alt + Shift + U</kbd></div>';
     var selected = pricingModel || lastTip.model;
     var saved = {};
@@ -854,10 +875,23 @@
     html += '</div>';
     t.innerHTML = html;
     t.style.display = "block";
-    drawChart(t.querySelector('[data-cxsb-chart]'), lastTip.speedSamples, lastTip.cacheSamples);
+    updateTrend(t);
     positionTip(t);
   }
-  function drawChart(canvas, speedSamples, cacheSamples) {
+  function updateTrend(tip) {
+    var canvas = tip.querySelector('[data-cxsb-chart]');
+    if (!canvas) return;
+    var samples = lastTip.trend;
+    var selected = samples.findIndex(function (point) { return point.round === chartRound; });
+    if (selected < 0) selected = samples.length - 1;
+    var point = samples[selected];
+    tip.querySelector('[data-chart-round]').textContent = point ? '#' + point.round + ' · ' + (point.model || '模型未记录') : '暂无有效样本';
+    tip.querySelector('[data-chart-time]').textContent = point?.time ? new Date(point.time).toLocaleTimeString() : '';
+    tip.querySelector('[data-chart-speed]').textContent = '速度 ' + (point?.speed == null ? '--' : point.speed.toFixed(1) + ' tok/s');
+    tip.querySelector('[data-chart-cache]').textContent = '缓存 ' + (point?.hit == null ? '--' : point.hit.toFixed(1) + '%');
+    drawChart(canvas, samples.map(p => p.speed), samples.map(p => p.hit), selected);
+  }
+  function drawChart(canvas, speeds, caches, selected) {
     if (!canvas) return;
     var context = canvas.getContext('2d'), width=canvas.width, height=canvas.height;
     context.clearRect(0,0,width,height);
@@ -870,34 +904,42 @@
       context.stroke();
     });
     context.setLineDash([]);
+    var xAt = (index, count) => count === 1 ? width - 6 : 6 + index * (width - 12) / (count - 1);
+    if (selected >= 0) {
+      var cursor = xAt(selected, speeds.length);
+      context.beginPath();
+      context.moveTo(cursor, 0);
+      context.lineTo(cursor, height);
+      context.stroke();
+    }
     function line(values, max, color) {
       if (!values.length) return;
       var points = values.map(function (value, index) {
-        return {
-          x: values.length === 1 ? width - 6 : 6 + index * (width - 12) / (values.length - 1),
+        return Number.isFinite(value) ? {
+          x: xAt(index, values.length),
           y: height - 6 - Math.max(0, Math.min(1, value / max)) * (height - 12)
-        };
+        } : null;
       });
       context.strokeStyle = color;
       context.lineWidth = 2.8;
       context.lineCap = 'round';
       context.beginPath();
-      context.moveTo(points[0].x, points[0].y);
-      for (var index = 1; index < points.length; index++) {
+      for (var index = 0; index < points.length; index++) {
         var previous = points[index - 1], point = points[index];
+        if (!point) continue;
+        if (!previous) { context.moveTo(point.x, point.y); continue; }
         var middle = (previous.x + point.x) / 2;
         // Keep the curve between its two measured values.
         context.bezierCurveTo(middle, previous.y, middle, point.y, point.x, point.y);
       }
       context.stroke();
-      var latest = points[points.length - 1];
+      var latest = points[selected];
+      if (!latest) return;
       context.fillStyle = color;
       context.beginPath();
       context.arc(latest.x, latest.y, 3.5, 0, Math.PI * 2);
       context.fill();
     }
-    var speeds=(speedSamples||[]).map(function(s){return s.speed;}).filter(function(v){return Number.isFinite(v)&&v>0;});
-    var caches=(cacheSamples||[]).map(function(s){return s.hit;}).filter(function(v){return Number.isFinite(v)&&v>=0&&v<=100;});
     var style = getComputedStyle(canvas);
     line(speeds, Math.max(1, Math.max.apply(null, speeds) * 1.1), style.getPropertyValue('--cxsb-speed').trim());
     line(caches, 100, style.getPropertyValue('--cxsb-cache').trim());
@@ -907,6 +949,7 @@
     if (t) t.style.display = "none";
     pricingOpen = false;
     pricingModel = null;
+    tipEditing = false;
   }
   function tipEl() {
     var t = document.getElementById(TIP_ID);
@@ -914,6 +957,19 @@
       t = document.createElement("div");
       t.id = TIP_ID;
       t.setAttribute("role", "tooltip");
+      t.addEventListener('pointermove', function (event) {
+        if (!event.target.matches('[data-cxsb-chart]') || !lastTip.trend.length) return;
+        var rect = event.target.getBoundingClientRect();
+        var index = Math.round((event.clientX - rect.left) / rect.width * (lastTip.trend.length - 1));
+        index = Math.max(0, Math.min(lastTip.trend.length - 1, index));
+        chartRound = lastTip.trend[index].round;
+        updateTrend(t);
+      });
+      t.addEventListener('pointerout', function (event) {
+        if (!event.target.matches('[data-cxsb-chart]')) return;
+        chartRound = null;
+        updateTrend(t);
+      });
       t.addEventListener('focusin', function () { tipEditing = true; });
       t.addEventListener('focusout', function () { setTimeout(function () { tipEditing = t.contains(document.activeElement); }, 0); });
       t.addEventListener('change', function (event) {
@@ -961,8 +1017,12 @@
   function onPanelClick(event) {
     var bar = document.getElementById(BAR_ID), tip = document.getElementById(TIP_ID);
     if (bar && bar.contains(event.target) && !bar.classList.contains('zcsb-hidden') && !bar.classList.contains('zcsb-stale')) {
-      event.preventDefault(); event.stopPropagation(); tipOn = !tipOn;
-      if (tipOn) showTip(); else hideTip();
+      event.preventDefault(); event.stopPropagation();
+      var nextPanel = event.target.closest('[data-panel]')?.dataset.panel || 'speed';
+      tipOn = !tipOn || nextPanel !== panelKind;
+      panelKind = nextPanel;
+      chartRound = null;
+      if (tipOn) render(last); else hideTip();
     } else if (tipOn && (!tip || !tip.contains(event.target))) { tipOn = false; hideTip(); }
   }
 

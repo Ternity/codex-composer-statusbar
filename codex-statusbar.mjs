@@ -29,6 +29,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { observeTurn, summarizeTurns } from "./turn-metrics.mjs";
 
 // node:sqlite 仍会发 ExperimentalWarning，这里只压掉这一条
 process.on("warning", (w) => {
@@ -209,11 +210,33 @@ function turnGenMs(threadId, turnId, quantizeMs) {
 /* 每个会话文件一份累计状态，按 offset 只读新增字节。
    换会话 / 文件被截断 / 首次见到 → 整扫一遍（最大的文件 ~12MB，一次性成本可忽略）。 */
 const scanState = new Map();
+const historyPaths = new Map();
+const historySummaries = new Map();
+
+function sessionParts(thread) {
+  const active = thread.rollout_path;
+  const prior = historyPaths.get(thread.id);
+  if (prior?.active === active && Date.now() - prior.checked < 30000) return prior.files;
+  const normalize = file => path.normalize(file).replace(/^\\\\\?\\/, '');
+  const files = new Set();
+  for (const directory of ['sessions', 'archived_sessions']) {
+    const root = path.join(CODEX_HOME, directory);
+    try {
+      for (const entry of fs.readdirSync(root, {recursive:true})) {
+        if (new RegExp('-' + thread.id + '(?:_[0-9a-f-]+)?\\.jsonl$', 'i').test(entry)) files.add(normalize(path.join(root, entry)));
+      }
+    } catch (error) {}
+  }
+  files.delete(normalize(active));
+  const ordered = [...files].sort((a, b) => path.basename(a).localeCompare(path.basename(b))).concat(active);
+  historyPaths.set(thread.id, {active, checked:Date.now(), files:ordered});
+  return ordered;
+}
 
 function newScanState() {
   return {
     offset: 0,
-    carry: "",
+    carry: Buffer.alloc(0),
     turns: 0,
     steps: 0,
     toolCalls: 0,
@@ -235,6 +258,9 @@ function newScanState() {
     lastOutputTps: null,
     speedSamples: [],
     cacheSamples: [],
+    timeline: new Map(),
+    activeTurn: null,
+    contextCache: null,
   };
 }
 
@@ -250,6 +276,9 @@ const RE_USER_TEXT = /"role":"user","content":\[\{"type":"input_text","text":"((
 
 function feedLine(s, line) {
   if (!line.startsWith("{")) return;
+  if (/"(?:task_started|task_complete|turn_context|item_completed|token_usage_record|token_count)"/.test(line)) {
+    try { observeTurn(s, JSON.parse(line)); } catch (error) {}
+  }
   if (line.includes('"type":"item_completed"') && line.includes('"content_token_count"')) {
     try {
       const payload = JSON.parse(line).payload;
@@ -367,15 +396,15 @@ function scanRollout(file) {
       const want = Math.min(CHUNK, st.size - pos);
       const n = fs.readSync(fd, buf, 0, want, pos);
       if (n <= 0) break;
-      let text = s.carry + buf.toString("utf8", 0, n);
+      const bytes = Buffer.concat([s.carry, buf.subarray(0, n)]);
       pos += n;
-      let cut = 0; // 最后一个完整行的结尾
-      for (let nl; (nl = text.indexOf("\n", cut)) >= 0; ) {
-        feedLine(s, text.slice(cut, nl));
+      let cut = 0;
+      for (let nl; (nl = bytes.indexOf(10, cut)) >= 0; ) {
+        feedLine(s, bytes.toString("utf8", cut, nl));
         cut = nl + 1;
       }
-      s.carry = text.slice(cut);
-      s.offset = pos - Buffer.byteLength(s.carry, "utf8");
+      s.carry = bytes.subarray(cut);
+      s.offset = pos;
     }
   } catch (e) {
     // 读一半坏了就先用到哪算哪，下一拍再补
@@ -472,8 +501,14 @@ function readMetrics(hint, requireExact = false) {
   out.lastOutputTps = s.lastOutputTps;
   out.speedSamples = s.speedSamples.slice(-30);
   out.cacheSamples = s.cacheSamples.slice(-30);
-  out.turns = s.turns;
-  out.steps = s.steps;
+  const parts = sessionParts(thread).map(scanRollout).filter(Boolean);
+  const previous = historySummaries.get(thread.id);
+  const unchanged = previous && previous.parts.length === parts.length &&
+    parts.every((part, i) => part === previous.parts[i] && part.offset === previous.offsets[i]);
+  const summary = unchanged ? previous.summary : summarizeTurns(parts);
+  if (!unchanged) historySummaries.set(thread.id, {parts, offsets: parts.map(part => part.offset), summary});
+  Object.assign(out, summary);
+  out.contextCache = s.contextCache?.input === s.lastIn ? s.contextCache.cached : null;
   out.toolCalls = s.toolCalls;
   out.inputTokens = s.cumIn;
   out.outputTokens = s.cumOut;
@@ -482,7 +517,7 @@ function readMetrics(hint, requireExact = false) {
   out.totalTokens = s.haveCumFromCount ? s.cumTotal : s.cumIn + s.cumOut;
   out.cacheHit = out.inputTokens > 0 ? Math.min(100, (out.cacheReadTokens / out.inputTokens) * 100) : null;
   out.contextUsed = s.lastIn;
-  out.contextWindow = s.lastWindow || 258400;
+  out.contextWindow = s.lastWindow;
   out.contextPct = out.contextWindow > 0 && s.lastIn > 0 ? (s.lastIn / out.contextWindow) * 100 : null;
 
   /* --- 本问（最近一轮） ---
