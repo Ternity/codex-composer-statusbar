@@ -253,8 +253,6 @@ function newScanState() {
     turnOpen: false, // task_started 之后还没等到 task_complete
     lastTurn: null, // 最近一次完结的轮次 {turnId, out, steps, startTs, endTs}
     firstUserMsg: null,
-    lastOutputTps: null,
-    speedSamples: [],
     cacheSamples: [],
     timeline: new Map(),
     activeTurn: null,
@@ -276,17 +274,6 @@ function feedLine(s, line) {
   if (!line.startsWith("{")) return;
   if (/"(?:task_started|task_complete|turn_context|item_completed|token_usage_record|token_count)"/.test(line)) {
     try { observeTurn(s, JSON.parse(line)); } catch (error) {}
-  }
-  if (line.includes('"type":"item_completed"') && line.includes('"content_token_count"')) {
-    try {
-      const payload = JSON.parse(line).payload;
-      const duration = payload.completed_at_ms - payload.started_at_ms;
-      if (payload.item?.type === "AgentMessage" && duration >= 500 && payload.content_token_count > 0) {
-        s.lastOutputTps = 1000 * payload.content_token_count / duration;
-        s.speedSamples.push({t:payload.completed_at_ms, speed:s.lastOutputTps, tokens:payload.content_token_count, duration});
-        if (s.speedSamples.length > 100) s.speedSamples.shift();
-      }
-    } catch (e) {}
   }
   if (line.includes('"type":"token_usage_record"')) {
     s.steps++;
@@ -495,8 +482,6 @@ function readMetrics(hint, requireExact = false) {
   const s = scanRollout(thread.rollout_path);
   if (!s) return out;
 
-  out.lastOutputTps = s.lastOutputTps;
-  out.speedSamples = s.speedSamples.slice(-30);
   out.cacheSamples = s.cacheSamples.slice(-30);
   const parts = sessionParts(thread).map(scanRollout).filter(Boolean);
   const previous = historySummaries.get(thread.id);
