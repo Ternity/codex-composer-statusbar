@@ -199,7 +199,21 @@ try {
             ? ['8 / 183','9.90M','18.1% · 158k / 872k','156 tok/s','142 tok/s','190 tok/s','89%','¥3.64','12 分 35 秒','20 分 43 秒','2.6s']
             : ['18.1% · 158k / 872k','714k','157k · 99.3%','1.1k · 0.7%','未记录分类'];
           copy.querySelectorAll('input').forEach(input => { input.value = ''; });
-          copy.querySelector('[data-price-model]')?.replaceChildren(new Option('GPT Demo','gpt-demo'));
+          copy.querySelector('[data-price-model]')?.replaceChildren(new Option('DeepSeek V4.1 Flash（示例）','deepseek-flash'));
+          if (${JSON.stringify(kind)} === 'pricing') {
+            const mode = copy.querySelector('[data-price-mode]');
+            if (mode) mode.value = 'peak';
+            const section = copy.querySelector('[data-peak-section]');
+            if (section) { section.hidden = false; section.style.display = ''; }
+            const title = copy.querySelector('[data-base-title]');
+            if (title) { title.hidden = false; title.style.display = ''; }
+            const note = copy.querySelector('[data-price-note]');
+            if (note) note.textContent = '峰谷按 DeepSeek 规则：北京时间周一至周五（不含中国法定节假日）09:00–12:00、14:00–18:00 为高峰，其余为空闲；按每条用量记录时间归小时估算。';
+            const base = { input:'1', cached:'0.02', write:'0', output:'4' };
+            const peak = { input:'2', cached:'0.04', write:'0', output:'8' };
+            for (const [field, value] of Object.entries(base)) copy.querySelector('[data-price="' + field + '"]').value = value;
+            for (const [field, value] of Object.entries(peak)) copy.querySelector('[data-price-peak="' + field + '"]').value = value;
+          }
           copy.querySelectorAll('.zcsb-tip-v').forEach((row, i) => {
             row.textContent = sample[i]; row.title = sample[i];
           });

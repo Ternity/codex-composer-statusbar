@@ -257,6 +257,7 @@ function newScanState() {
     timeline: new Map(),
     activeTurn: null,
     contextCache: null,
+    usageByHour: new Map(),
   };
 }
 
@@ -293,6 +294,18 @@ function feedLine(s, line) {
       s.cumOut += u.output_tokens || 0;
       s.curTurnOut += u.output_tokens || 0;
       if (u.input_tokens) s.lastIn = u.input_tokens;
+      const tsMatch = RE_TS.exec(line);
+      const ts = tsMatch ? Date.parse(tsMatch[1]) : NaN;
+      if (Number.isFinite(ts) && ts >= 0 && s.usageByHour) {
+        const hour = Math.floor(ts / 3600000) * 3600000;
+        const bucket = s.usageByHour.get(hour) || { hour, input:0, cached:0, write:0, output:0 };
+        bucket.input += u.input_tokens || 0;
+        bucket.cached += u.cached_input_tokens || 0;
+        bucket.output += u.output_tokens || 0;
+        const written = Number.isFinite(u.cache_write_input_tokens) && u.cache_write_input_tokens >= 0 ? u.cache_write_input_tokens : null;
+        bucket.write = bucket.write === null || written === null ? null : bucket.write + written;
+        s.usageByHour.set(hour, bucket);
+      }
     }
   } else if (line.includes('"type":"token_count"')) {
     // token_count 与 token_usage_record 成对出现；它的 total_token_usage 是官方累计口径
@@ -489,6 +502,18 @@ function readMetrics(hint, requireExact = false) {
     parts.every((part, i) => part === previous.parts[i] && part.offset === previous.offsets[i]);
   const summary = unchanged ? previous.summary : { ...summarizeTurns(parts), totalTokens: sessionTokenTotal(parts) };
   if (!unchanged) historySummaries.set(thread.id, {parts, offsets: parts.map(part => part.offset), summary});
+  const usageHours = new Map();
+  for (const part of parts) {
+    for (const bucket of part.usageByHour?.values() || []) {
+      const merged = usageHours.get(bucket.hour) || { hour: bucket.hour, input:0, cached:0, write:0, output:0 };
+      merged.input += bucket.input;
+      merged.cached += bucket.cached;
+      merged.output += bucket.output;
+      merged.write = merged.write === null || bucket.write === null ? null : merged.write + bucket.write;
+      usageHours.set(bucket.hour, merged);
+    }
+  }
+  out.usageByHour = Array.from(usageHours.values()).sort((a, b) => a.hour - b.hour);
   Object.assign(out, summary);
   out.contextCache = s.contextCache?.input === s.lastIn ? s.contextCache.cached : null;
   out.toolCalls = s.toolCalls;
@@ -640,9 +665,10 @@ async function discoverPage(port) {
  *  五、主流程（与 zcode-statusbar 相同的骨架）
  * ============================================================ */
 
+const PRICING_PATH = path.join(HERE, "pricing-core.cjs");
 const OVERLAY_PATH = path.join(HERE, "overlay-codex.js");
 function overlaySource() {
-  return fs.readFileSync(OVERLAY_PATH, "utf8");
+  return fs.readFileSync(PRICING_PATH, "utf8") + "\n;\n" + fs.readFileSync(OVERLAY_PATH, "utf8");
 }
 
 function pushExpr(m) {
