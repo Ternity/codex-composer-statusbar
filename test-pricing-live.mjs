@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import pricing from './pricing-core.cjs';
 
 const pages = await (await fetch('http://127.0.0.1:9224/json/list')).json();
@@ -34,7 +35,9 @@ try {
   const metrics = JSON.parse(await evaluate(`localStorage.getItem('cxsb:last')`));
   const expected = pricing.estimateCost(metrics, official);
   assert(expected != null && expected > 0, 'live metrics must contain hourly usage');
-  assert.equal(await evaluate(`window.__codexSB?.version`), 30);
+  const source = readFileSync(new URL('./overlay-codex.js', import.meta.url), 'utf8');
+  const version = Number(/\bvar VERSION = (\d+);/.exec(source)?.[1]);
+  assert.equal(await evaluate(`window.__codexSB?.version`), version);
   const result = await evaluate(`(() => {
     const key = 'cxsb:prices:v1', model = 'ccs-deepseek-2/deepseek-flash';
     const original = localStorage.getItem(key);

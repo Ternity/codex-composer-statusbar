@@ -117,8 +117,15 @@ try {
     blocker.tabIndex = -1;
     blocker.setAttribute('aria-hidden', 'true');
     const ringBox = ring.getBoundingClientRect();
+    const originalDensity = bar.dataset.density;
+    const originalFont = bar.style.fontSize;
+    bar.style.fontSize = '11px';
+    bar.dataset.density = 'essential';
+    const essentialWidth = Math.ceil(bar.getBoundingClientRect().width);
+    bar.dataset.density = originalDensity;
+    bar.style.fontSize = originalFont;
     blocker.style.cssText = 'position:fixed;pointer-events:none;opacity:0;width:24px;height:28px;padding:0;left:' +
-      (ringBox.left - 134) + 'px;top:' + (ringBox.top - 6) + 'px';
+      (ringBox.left - essentialWidth - 39) + 'px;top:' + (ringBox.top - 6) + 'px';
     const settle = async () => {
       window.__codexSB.kick();
       await new Promise(resolve => setTimeout(resolve, 120));
@@ -127,7 +134,14 @@ try {
       surface.append(blocker);
       await settle();
       const b = bar.getBoundingClientRect(), s = surface.getBoundingClientRect(), r = ring.getBoundingClientRect();
-      return { density: bar.dataset.density, visible: b.width > 0, inside: b.left >= s.left && b.bottom <= s.bottom && b.top >= s.top, gap:r.left - b.right };
+      const metrics = ['.zcsb-rounds', '[data-panel=speed] .zcsb-value', '.zcsb-control-cache'].map(selector => {
+        const metric = bar.querySelector(selector);
+        return (metric?.getBoundingClientRect().width ?? 0) > 0 ? metric.textContent : '';
+      });
+      const icon = bar.querySelector('.zcsb-cache-icon svg').getBoundingClientRect();
+      const cache = bar.querySelector('.zcsb-control-cache').getBoundingClientRect();
+      const cacheIconVisible = icon.width > 0 && icon.height > 0 && icon.left >= b.left && icon.right <= cache.left;
+      return { density: bar.dataset.density, visible: b.width > 0, inside: b.left >= s.left && b.bottom <= s.bottom && b.top >= s.top, gap:r.left - b.right, metrics, cacheIconVisible };
     } finally {
       blocker.remove();
       await settle();
@@ -136,7 +150,11 @@ try {
   if (narrow) {
     assert.notEqual(narrow.density, 'full', JSON.stringify(narrow));
     assert(narrow.visible && narrow.inside && narrow.gap >= 3 && narrow.gap <= 9, JSON.stringify(narrow));
-    console.log('PASS: limited toolbar space compacts the bar without covering the native ring');
+    assert.match(narrow.metrics[0], /\d+轮\s*\d+步/);
+    assert.match(narrow.metrics[1], /(?:\d+|--) tok\/s/);
+    assert.match(narrow.metrics[2], /^(?:\d+%|--)$/);
+    assert(narrow.cacheIconVisible, 'The cache icon must remain visible to the left of the cache hit rate');
+    console.log('PASS: compact bar retains round/step counts, speed, and cache hit rate without covering the native ring');
   }
   if (process.argv.includes('--live-usage')) {
     const metrics = await evaluate(() => {

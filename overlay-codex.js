@@ -112,7 +112,7 @@
 (function () {
   "use strict";
 
-  var VERSION = 30;
+  var VERSION = 32;
   var PRICING = globalThis.CXSBPricing;
   if (!PRICING) throw new Error("pricing-core.cjs was not loaded before overlay-codex.js");
   if (window.__codexSB && window.__codexSB.version === VERSION) return;
@@ -181,9 +181,11 @@
        "#" + BAR_ID + " .zcsb-seg{gap:.45em;padding:4px .48em;border-radius:999px;transition:background-color .12s ease;}",
        "#" + BAR_ID + " .zcsb-seg:hover{background:var(--zcsb-hover);}",
        "#" + BAR_ID + " [data-panel]{cursor:pointer;}",
-       "#" + BAR_ID + "[data-density=compact] .zcsb-seg,#" + BAR_ID + "[data-density=icons] .zcsb-seg{gap:.25em;padding-inline:.28em;}",
-       "#" + BAR_ID + ":is([data-density=compact],[data-density=icons],[data-density=minimal]) .zcsb-detail{display:none;}",
-       "#" + BAR_ID + ":is([data-density=icons],[data-density=minimal]) .zcsb-value{display:none;}",
+       "#" + BAR_ID + ":is([data-density=compact],[data-density=essential]){gap:2px;letter-spacing:0;}",
+       "#" + BAR_ID + ":is([data-density=compact],[data-density=essential]) .zcsb-seg{gap:.25em;padding-inline:.28em;}",
+       "#" + BAR_ID + ":is([data-density=compact],[data-density=essential]) .zcsb-cache-icon,#" + BAR_ID + ":is([data-density=compact],[data-density=essential]) .zcsb-cache-icon svg{width:12px;height:12px;}",
+       "#" + BAR_ID + "[data-density=essential] [data-panel=pricing] .zcsb-value,#" + BAR_ID + "[data-density=essential] .zcsb-context-pct{display:none;}",
+       "#" + BAR_ID + "[data-density=minimal] [data-panel=speed] > :not(.cxsb-icon){display:none;}",
        "#" + BAR_ID + "[data-density=minimal] :is([data-panel=pricing],[data-panel=context]){display:none;}",
        "#" + BAR_ID + " .zcsb-dot{opacity:.55;}",
       // 图标用 em：字号被收小时会跟着缩，不会把行撑歪
@@ -662,7 +664,7 @@
         // Measure synchronously without closing an open panel; the model picker
         // can leave too little room for the full bar even in a maximized window.
         el.classList.remove('zcsb-hidden');
-        var densities = ['full', 'compact', 'icons', 'minimal'];
+        var densities = ['full', 'compact', 'essential', 'minimal'];
         var fits = densities.some(function (density) {
           el.dataset.density = density;
           return available > 0 && el.getBoundingClientRect().width > 0 && el.getBoundingClientRect().width <= available;
@@ -771,7 +773,7 @@
     var costInfo = PRICING.costBreakdown(m, rates);
     var cost = costInfo ? costInfo.total : null;
     var speedIcon = '<span class="cxsb-icon"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8.5" r="5.5"/><path d="M8 8.5l2.4-2.4M6.4 1.5h3.2"/></svg></span>';
-    var cacheIcon = '<span class="cxsb-icon"><svg viewBox="0 0 16 16" aria-hidden="true"><ellipse cx="8" cy="4" rx="5" ry="2"/><path d="M3 4v7c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 7.5c0 1.1 2.2 2 5 2s5-.9 5-2"/></svg></span>';
+    var cacheIcon = '<span class="cxsb-icon zcsb-cache-icon"><svg viewBox="0 0 16 16" aria-hidden="true"><ellipse cx="8" cy="4" rx="5" ry="2"/><path d="M3 4v7c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 7.5c0 1.1 2.2 2 5 2s5-.9 5-2"/></svg></span>';
     var cacheClass = m.cacheHit == null ? '' : m.cacheHit < 80 ? ' cxsb-cache-low' : m.cacheHit < 90 ? ' cxsb-cache-mid' : ' cxsb-cache-high';
 
     /* 上下文占用：Codex 会话越跑越长会悄悄变傻，这个数比「累计 tok/s」更有用。
@@ -790,10 +792,10 @@
 
     var markup =
       '<span class="zcsb-seg" data-panel="pricing" aria-label="费用与计价"><span class="cxsb-icon">¥</span><span class="zcsb-value">' + (cost == null ? '--' : cost.toFixed(2)) + '</span></span>' +
-      '<span class="zcsb-seg" data-panel="speed" aria-label="会话统计">' + speedIcon + '<span class="zcsb-detail">' + fmtInt(m.turns) + '轮 ' + fmtInt(m.steps) + '步</span>' +
-      '<span class="zcsb-dot zcsb-detail" aria-hidden="true">·</span><span class="zcsb-value"><span class="zcsb-num">' + (m.lastOutputTps > 0 ? fmtInt(m.lastOutputTps) : '--') + '</span> tok/s</span></span>' +
-      '<span class="zcsb-seg" data-panel="context" aria-label="缓存与上下文"><span class="zcsb-part' + cacheClass + '">' + cacheIcon + '<span class="zcsb-control-cache zcsb-detail">' + (m.cacheHit == null ? '--' : Math.round(m.cacheHit) + '%') + '</span></span>' +
-      '<span class="zcsb-value zcsb-num' + ctxCls + '">' + ctx + '</span></span>';
+      '<span class="zcsb-seg" data-panel="speed" aria-label="会话统计">' + speedIcon + '<span class="zcsb-rounds">' + fmtInt(m.turns) + '轮 ' + fmtInt(m.steps) + '步</span>' +
+      '<span class="zcsb-dot" aria-hidden="true">·</span><span class="zcsb-value"><span class="zcsb-num">' + (m.lastOutputTps > 0 ? fmtInt(m.lastOutputTps) : '--') + '</span> tok/s</span></span>' +
+      '<span class="zcsb-seg" data-panel="context" aria-label="缓存与上下文"><span class="zcsb-part' + cacheClass + '">' + cacheIcon + '<span class="zcsb-control-cache">' + (m.cacheHit == null ? '--' : Math.round(m.cacheHit) + '%') + '</span></span>' +
+      '<span class="zcsb-context-pct zcsb-num' + ctxCls + '">' + ctx + '</span></span>';
     if (el._zcsbMarkup !== markup || !el.querySelector('.zcsb-seg')) {
       el.innerHTML = markup;
       el._zcsbMarkup = markup;
