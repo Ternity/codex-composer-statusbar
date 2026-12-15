@@ -33,7 +33,7 @@ function call(method, params) {
   });
 }
 async function evaluate(fn) {
-  return (await call('Runtime.evaluate', {expression:'(' + fn.toString() + ')()', returnByValue:true})).result.value;
+  return (await call('Runtime.evaluate', {expression:'(' + fn.toString() + ')()', returnByValue:true, awaitPromise:true})).result.value;
 }
 try {
   await call('DOM.enable', {});
@@ -101,6 +101,43 @@ try {
     assert.equal(await evaluate(() => getComputedStyle(document.getElementById('cxsb-tip')).display), 'none');
   }
   console.log('PASS: three independent hover pills, no hover popup, native ring spacing');
+  const narrow = await evaluate(async () => {
+    const bar = document.querySelector('#cxsb-bar');
+    const ring = [...document.querySelectorAll('[data-composer-surface-variant] [role=img][aria-label]')]
+      .find(el => /context usage|上下文用量/i.test(el.getAttribute('aria-label')) && el.getBoundingClientRect().width);
+    if (!ring) return null;
+    const surface = ring.closest('[data-composer-surface-variant]');
+    const left = ring.getBoundingClientRect().right;
+    const picker = [...surface.querySelectorAll('button,[role=button]')].find(el => {
+      const r = el.getBoundingClientRect();
+      return r.width > 40 && r.left >= left && r.bottom > surface.getBoundingClientRect().bottom - 45;
+    });
+    if (!picker) return null;
+    const blocker = document.createElement('button');
+    blocker.tabIndex = -1;
+    blocker.setAttribute('aria-hidden', 'true');
+    const ringBox = ring.getBoundingClientRect();
+    blocker.style.cssText = 'position:fixed;pointer-events:none;opacity:0;width:24px;height:28px;padding:0;left:' +
+      (ringBox.left - 134) + 'px;top:' + (ringBox.top - 6) + 'px';
+    const settle = async () => {
+      window.__codexSB.kick();
+      await new Promise(resolve => setTimeout(resolve, 120));
+    };
+    try {
+      surface.append(blocker);
+      await settle();
+      const b = bar.getBoundingClientRect(), s = surface.getBoundingClientRect(), r = ring.getBoundingClientRect();
+      return { density: bar.dataset.density, visible: b.width > 0, inside: b.left >= s.left && b.bottom <= s.bottom && b.top >= s.top, gap:r.left - b.right };
+    } finally {
+      blocker.remove();
+      await settle();
+    }
+  });
+  if (narrow) {
+    assert.notEqual(narrow.density, 'full', JSON.stringify(narrow));
+    assert(narrow.visible && narrow.inside && narrow.gap >= 3 && narrow.gap <= 9, JSON.stringify(narrow));
+    console.log('PASS: limited toolbar space compacts the bar without covering the native ring');
+  }
   if (process.argv.includes('--live-usage')) {
     const metrics = await evaluate(() => {
       const {sessionId, totalTokens} = JSON.parse(localStorage.getItem('cxsb:last'));
