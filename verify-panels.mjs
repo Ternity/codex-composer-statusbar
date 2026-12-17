@@ -3,9 +3,11 @@ import { writeFile } from 'node:fs/promises';
 import { globSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
+import { pickPage } from './debug-target.mjs';
 
 const pages = await (await fetch('http://127.0.0.1:9224/json/list')).json();
-const page = pages.find(page => page.type === 'page' && page.url.startsWith('app://-/index.html'));
+const page = pickPage(pages);
+assert(page, 'Codex main window must be available');
 const socket = new WebSocket(page.webSocketDebuggerUrl);
 await new Promise((resolve, reject) => {
   socket.onopen = resolve;
@@ -34,6 +36,29 @@ function call(method, params) {
 }
 async function evaluate(fn) {
   return (await call('Runtime.evaluate', {expression:'(' + fn.toString() + ')()', returnByValue:true, awaitPromise:true})).result.value;
+}
+if (process.argv.includes('--waiting')) {
+  try {
+    const state = await evaluate(() => {
+      const bar = document.getElementById('cxsb-bar');
+      const rect = bar.getBoundingClientRect();
+      const inside = [...document.querySelectorAll('[data-composer-surface-variant]')].some(surface => {
+        const bounds = surface.getBoundingClientRect();
+        return rect.left >= bounds.left && rect.right <= bounds.right && rect.top >= bounds.top && rect.bottom <= bounds.bottom;
+      });
+      return { inside, text:bar.innerText, clip:{x:rect.left-5,y:rect.top-2,width:rect.width+10,height:rect.height+4,scale:1} };
+    });
+    assert(state.inside && state.clip.width > 10);
+    assert.equal(state.text.trim(), '等待 Codex 会话…');
+    if (process.argv.includes('--screenshots')) {
+      const result = await call('Page.captureScreenshot', {format:'png', clip:state.clip});
+      await writeFile(new URL('./docs/images/composer-waiting.png', import.meta.url), Buffer.from(result.data, 'base64'));
+    }
+    console.log('PASS: new composer shows a placeholder without stale metrics');
+  } finally {
+    socket.close();
+  }
+  process.exit(0);
 }
 try {
   await call('DOM.enable', {});

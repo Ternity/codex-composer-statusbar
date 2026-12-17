@@ -1,4 +1,4 @@
-param([ValidateRange(1024,65535)][int]$Port = 9224)
+param([ValidateRange(1024,65535)][int]$Port = 9224, [switch]$DiagnosticLog)
 $ErrorActionPreference = 'Stop'
 $app = Get-AppxPackage -Name OpenAI.Codex
 if (-not $app) { throw '找不到 Codex Desktop 的 Microsoft Store 版本。' }
@@ -27,5 +27,7 @@ if ($endpoint) {
 $script = Join-Path $PSScriptRoot 'codex-statusbar.mjs'
 $exists = Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($script) -and $_.CommandLine -match "--port\s+$Port(\s|$)" }
 if (-not $exists) {
-    Start-Process -FilePath $node.Source -ArgumentList @('"'+$script+'"','--port',"$Port",'--interval','3000') -WorkingDirectory $PSScriptRoot -WindowStyle Hidden
+    $nodeArgs = @('"'+$script+'"','--port',"$Port",'--interval','3000')
+    if ($DiagnosticLog) { $nodeArgs += '--diagnostic-log' }
+    Start-Process -FilePath $node.Source -ArgumentList $nodeArgs -WorkingDirectory $PSScriptRoot -WindowStyle Hidden
 }

@@ -112,7 +112,7 @@
 (function () {
   "use strict";
 
-  var VERSION = 32;
+  var VERSION = 33;
   var PRICING = globalThis.CXSBPricing;
   if (!PRICING) throw new Error("pricing-core.cjs was not loaded before overlay-codex.js");
   if (window.__codexSB && window.__codexSB.version === VERSION) return;
@@ -631,12 +631,17 @@
       return /context usage|上下文用量/i.test(element.getAttribute('aria-label') || '') && element.getBoundingClientRect().width > 0;
     });
   }
+  function selectedLocalThread() {
+    var rows = Array.from(document.querySelectorAll('[data-app-action-sidebar-thread-selected="true"][data-app-action-sidebar-thread-id]')).filter(function (row) { var rect = row.getBoundingClientRect(); return rect.width > 0 && rect.height > 0 && getComputedStyle(row).visibility !== 'hidden'; });
+    return rows.length === 1 ? /^local:(?:(client-new-thread):)?([0-9a-f-]{36})$/i.exec(rows[0].getAttribute('data-app-action-sidebar-thread-id') || '') : null;
+  }
   function layout(el) {
     if (!el) return;
     if (userHidden) { setHidden(el, true); releaseRoom(); return; }
-    var activeRows = Array.from(document.querySelectorAll('[data-app-action-sidebar-thread-selected="true"][data-app-action-sidebar-thread-id]')).filter(function (row) { var rect = row.getBoundingClientRect(); return rect.width > 0 && rect.height > 0 && getComputedStyle(row).visibility !== 'hidden'; });
-    var activeId = activeRows.length === 1 && /^local:([0-9a-f-]{36})$/i.exec(activeRows[0].getAttribute('data-app-action-sidebar-thread-id') || '');
-    if (!activeId || !last || !last.sessionId || activeId[1].toLowerCase() !== String(last.sessionId).toLowerCase()) { setHidden(el, true); releaseRoom(); return; }
+    var active = selectedLocalThread();
+    var matched = active && !active[1] && last && last.sessionId && active[2].toLowerCase() === String(last.sessionId).toLowerCase();
+    var pending = active && active[1] && el.classList.contains('zcsb-idle');
+    if (!matched && !pending) { setHidden(el, true); releaseRoom(); return; }
     var surface = visibleComposerSurface();
     if (surface) {
       var sr = surface.getBoundingClientRect();
@@ -750,9 +755,8 @@
   function render(m) {
     var el = document.getElementById(BAR_ID);
     if (!el) return;
-    var selectedRows = Array.from(document.querySelectorAll('[data-app-action-sidebar-thread-selected="true"][data-app-action-sidebar-thread-id]')).filter(function (row) { var rect = row.getBoundingClientRect(); return rect.width > 0 && rect.height > 0 && getComputedStyle(row).visibility !== 'hidden'; });
-    var selectedMatch = selectedRows.length === 1 && /^local:([0-9a-f-]{36})$/i.exec(selectedRows[0].getAttribute('data-app-action-sidebar-thread-id') || '');
-    if (!selectedMatch || (m && m.sessionId && selectedMatch[1].toLowerCase() !== String(m.sessionId).toLowerCase())) m = null;
+    var selectedMatch = selectedLocalThread();
+    if (!selectedMatch || selectedMatch[1] || (m && m.sessionId && selectedMatch[2].toLowerCase() !== String(m.sessionId).toLowerCase())) m = null;
     // 重新有数据了 → 从「过期隐藏」状态恢复（并重新腾出空隙）
     if (el.classList.contains("zcsb-stale")) el.classList.remove("zcsb-stale");
     var idle = !m || !m.sessionId;

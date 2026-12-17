@@ -30,6 +30,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { observeTurn, sessionTokenTotal, summarizeTurns } from "./turn-metrics.mjs";
+import { pickPage } from "./debug-target.mjs";
 
 // node:sqlite 仍会发 ExperimentalWarning，这里只压掉这一条
 process.on("warning", (w) => {
@@ -64,14 +65,34 @@ const OPTS = {
   interval: Number(argOf("--interval", process.env.CXSB_INTERVAL || 1200)),
   print: !!argOf("--print", false),
   quiet: !!argOf("--quiet", false),
+  diagnosticLog: argv.includes("--diagnostic-log"),
   session: argOf("--session", null),
 };
 
 const ts = () => new Date().toLocaleTimeString("zh-CN", { hour12: false });
 // log：啰嗦的进度信息，--quiet 时静默。
 const log = (...a) => { if (!OPTS.quiet) console.log(...a); };
-// note：连接、注入、出错等关键事件，始终写入日志文件，便于事后排查。
 const note = (...a) => { console.log("[" + ts() + "]", ...a); };
+const diagnosticPath = path.join(HERE, "statusbar-" + OPTS.port + ".log");
+let lastDiagnosticState;
+let diagnosticUnavailable = false;
+function diagnostic(event, state) {
+  if (!OPTS.diagnosticLog || diagnosticUnavailable) return;
+  if (event === "visibility") {
+    if (state === lastDiagnosticState) return;
+    lastDiagnosticState = state;
+  }
+  try {
+    if (fs.existsSync(diagnosticPath) && fs.statSync(diagnosticPath).size >= 256 * 1024) {
+      fs.copyFileSync(diagnosticPath, diagnosticPath + ".previous.log");
+      fs.truncateSync(diagnosticPath, 0);
+    }
+    fs.appendFileSync(diagnosticPath, JSON.stringify({ time: new Date().toISOString(), event, state }) + "\n");
+  } catch {
+    diagnosticUnavailable = true;
+    console.error("无法写入状态栏诊断日志。");
+  }
+}
 
 /* ============================================================
  *  一、数据库（threads 元数据 + thread_turns 轮次耗时）
@@ -632,22 +653,6 @@ class CDP {
 }
 
 /** 找到 Codex 主渲染进程的调试目标（app://-/index.html；webview 类目标天然被 type 过滤掉） */
-function pickPage(targets) {
-  const pages = (targets || []).filter(
-    (t) => t && t.type === "page" && t.webSocketDebuggerUrl && !/^devtools:\/\//i.test(t.url || "")
-  );
-  if (!pages.length) return null;
-  const score = (t) => {
-    const u = String(t.url || "");
-    let s = 0;
-    if (/^app:\/\//i.test(u)) s += 12; // Codex 主窗口
-    if (/index\.html/i.test(u)) s += 4;
-    if (/^about:blank$/i.test(u)) s -= 5;
-    return s;
-  };
-  return pages.slice().sort((a, b) => score(b) - score(a))[0];
-}
-
 async function discoverPage(port) {
   let lastErr = null;
   for (const host of ["127.0.0.1", "localhost"]) {
@@ -674,7 +679,9 @@ function overlaySource() {
 function pushExpr(m) {
   // 顺带回一个存活标记：页面上那份 overlay 可能自己没了。missing 让守护进程下一拍重装。
   return "(window.__codexSB&&window.__codexSB.update)"
-    + "?(window.__codexSB.update(" + JSON.stringify(m) + "),'live')"
+    + "?(window.__codexSB.update(" + JSON.stringify(m) + ")," + (OPTS.diagnosticLog
+      ? `(() => { const bar = document.getElementById('cxsb-bar'); if (bar?.getBoundingClientRect().width > 0) return bar.classList.contains('zcsb-idle') ? 'waiting-for-thread-data' : 'visible'; if (bar?.classList.contains('zcsb-stale')) return 'stale'; if (localStorage.getItem('cxsb:user-hidden') === '1') return 'user-hidden'; return 'layout-hidden'; })()`
+      : "'live'") + ")"
     + ":'missing'";
 }
 
@@ -789,6 +796,7 @@ async function run() {
     return;
   }
 
+  diagnostic("worker", "start");
   const overlay = overlaySource();
   note("守护进程已启动：db=" + DB_PATH + "  port=127.0.0.1:" + OPTS.port + "  interval=" + OPTS.interval + "ms");
   let cdp = null;
@@ -808,6 +816,7 @@ async function run() {
     try {
       page = await discoverPage(OPTS.port);
     } catch (e) {
+      diagnostic("visibility", "port-unavailable");
       if (!warnedPort) {
         warnedPort = true;
         note("✗ 连不上调试端口 127.0.0.1:" + OPTS.port);
@@ -817,7 +826,7 @@ async function run() {
       return null;
     }
     warnedPort = false;
-    if (!page) return null;
+    if (!page) { diagnostic("visibility", "main-window-unavailable"); return null; }
 
     everConnected = true;
     disconnectedAt = null;
@@ -836,6 +845,7 @@ async function run() {
     newDocScriptId = null; // 注册表属于旧会话，随断开一起失效
     lastPush = "";
     note("已连接渲染进程 " + String(page.url || "").slice(0, 90));
+    diagnostic("worker", "main-window-connected");
     return cdp;
   }
 
@@ -851,10 +861,12 @@ async function run() {
       }
       const added = await cdp.send("Page.addScriptToEvaluateOnNewDocument", { source: overlay });
       newDocScriptId = (added && added.identifier) || null;
-      await cdp.send("Runtime.evaluate", { expression: overlay, returnByValue: false });
+      const result = await cdp.send("Runtime.evaluate", { expression: overlay, returnByValue: false });
+      if (result?.exceptionDetails) throw new Error("渲染器初始化失败");
       injected = true;
       note("统计条已注入渲染进程");
     } catch (e) {
+      diagnostic("visibility", "injection-failed");
       note("✗ 注入失败：" + e.message);
     }
   }
@@ -883,12 +895,16 @@ async function run() {
       const beat = ++ticks % HEARTBEAT_TICKS === 0;
       if (key !== lastPush || beat) {
         const r = await cdp.send("Runtime.evaluate", { expression: pushExpr(m), returnByValue: true });
-        if (r && r.result && r.result.value === "missing") {
+        if (r?.exceptionDetails) throw new Error("渲染器更新失败");
+        if (r?.result?.value === "missing") {
+          diagnostic("visibility", "overlay-missing");
           injected = false;
           lastPush = "";
           note("页面上没有统计条了（__codexSB 不在），下一拍重新注入");
           return;
         }
+        const status = r?.result?.value;
+        diagnostic("visibility", status !== "layout-hidden" ? status ?? "unknown" : !selected && !OPTS.session ? "no-selected-local-thread" : !m.sessionId ? "thread-unavailable" : status);
         if (key !== lastPush) {
           lastPush = key;
           log("  [" + ts() + "] 指标已更新：" + [
@@ -901,6 +917,7 @@ async function run() {
         pushed++;
       }
     } catch (e) {
+      diagnostic("visibility", "update-failed");
       if (cdp) { cdp.close(); cdp = null; injected = false; }
     }
   }
