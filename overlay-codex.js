@@ -112,7 +112,7 @@
 (function () {
   "use strict";
 
-  var VERSION = 33;
+  var VERSION = 37;
   var PRICING = globalThis.CXSBPricing;
   if (!PRICING) throw new Error("pricing-core.cjs was not loaded before overlay-codex.js");
   if (window.__codexSB && window.__codexSB.version === VERSION) return;
@@ -127,6 +127,15 @@
   var TIP_TITLE = "会话统计";
   var STYLE_ID = "cxsb-style";
   var VISIBILITY_KEY = "cxsb:user-hidden";
+  var DIAGNOSTIC_KEY = "cxsb:diagnostic-log";
+  var diagnosticDefault = false;
+  function diagnosticEnabled() {
+    try {
+      var preference = localStorage.getItem(DIAGNOSTIC_KEY);
+      if (preference !== null) return preference === "1";
+    } catch (error) {}
+    return diagnosticDefault;
+  }
   var userHidden = false;
   try { userHidden = localStorage.getItem(VISIBILITY_KEY) === "1"; } catch (e) {}
   var CACHE_KEY = "cxsb:last";
@@ -233,8 +242,10 @@
       "#" + TIP_ID + " .cxsb-legend span+span i{background:var(--cxsb-cache)}",
       "#" + TIP_ID + " .cxsb-footer{margin-top:8px}",
       "#" + TIP_ID + " .cxsb-footer kbd{font:inherit}",
+      "#" + TIP_ID + " [data-cxsb-diagnostic]{appearance:auto;width:14px;height:14px;accent-color:#63a5ff;cursor:pointer;margin:0;}",
+      "#" + BAR_ID + " .cxsb-waiting{font:inherit;color:inherit;border:0;padding:0;background:none;cursor:pointer;display:inline-flex;align-items:center;gap:5px;}",
       "#" + TIP_ID + " .cxsb-price-row{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:5px}",
-      "#" + TIP_ID + " input{width:75px;box-sizing:border-box;color:inherit;background:rgba(130,130,145,.12);border:1px solid rgba(130,130,145,.3);border-radius:5px;padding:3px 5px;text-align:right;font:inherit}",
+      "#" + TIP_ID + " input:not([type=checkbox]){width:75px;box-sizing:border-box;color:inherit;background:rgba(130,130,145,.12);border:1px solid rgba(130,130,145,.3);border-radius:5px;padding:3px 5px;text-align:right;font:inherit}",
       "#" + TIP_ID + " select,#" + TIP_ID + " input[data-model-name]{width:100%;box-sizing:border-box;color:inherit;background:var(--zcsb-tip-bg);border:1px solid rgba(130,130,145,.45);border-radius:6px;padding:5px;text-align:left;font:inherit;margin-top:5px}",
       "#" + TIP_ID + " button{color:inherit;background:rgba(100,150,235,.25);border:1px solid rgba(130,160,220,.4);border-radius:6px;padding:3px 10px;font:inherit;cursor:pointer}",
       "#" + TIP_ID + " .cxsb-price-mode-row{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px}",
@@ -632,15 +643,24 @@
     });
   }
   function selectedLocalThread() {
+    var surface = visibleComposerSurface();
+    var root = surface && surface.closest('[data-codex-composer-root]');
+    var markers = root ? root.querySelectorAll('[data-above-composer-conversation-id]') : [];
+    if (markers.length) {
+      var id = markers.length === 1 && markers[0].getAttribute('data-above-composer-conversation-id');
+      if (id) return /^([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i.test(id) ? { id:id.toLowerCase(), pending:false } : null;
+      if (markers.length > 1) return null;
+    }
     var rows = Array.from(document.querySelectorAll('[data-app-action-sidebar-thread-selected="true"][data-app-action-sidebar-thread-id]')).filter(function (row) { var rect = row.getBoundingClientRect(); return rect.width > 0 && rect.height > 0 && getComputedStyle(row).visibility !== 'hidden'; });
-    return rows.length === 1 ? /^local:(?:(client-new-thread):)?([0-9a-f-]{36})$/i.exec(rows[0].getAttribute('data-app-action-sidebar-thread-id') || '') : null;
+    var match = rows.length === 1 && /^local:(?:(client-new-thread):)?([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i.exec(rows[0].getAttribute('data-app-action-sidebar-thread-id') || '');
+    return match ? { id:match[2].toLowerCase(), pending:!!match[1] } : null;
   }
   function layout(el) {
     if (!el) return;
     if (userHidden) { setHidden(el, true); releaseRoom(); return; }
     var active = selectedLocalThread();
-    var matched = active && !active[1] && last && last.sessionId && active[2].toLowerCase() === String(last.sessionId).toLowerCase();
-    var pending = active && active[1] && el.classList.contains('zcsb-idle');
+    var matched = active && !active.pending && last && last.sessionId && active.id === String(last.sessionId).toLowerCase();
+    var pending = active && el.classList.contains('zcsb-idle');
     if (!matched && !pending) { setHidden(el, true); releaseRoom(); return; }
     var surface = visibleComposerSurface();
     if (surface) {
@@ -756,15 +776,21 @@
     var el = document.getElementById(BAR_ID);
     if (!el) return;
     var selectedMatch = selectedLocalThread();
-    if (!selectedMatch || selectedMatch[1] || (m && m.sessionId && selectedMatch[2].toLowerCase() !== String(m.sessionId).toLowerCase())) m = null;
+    if (!selectedMatch || selectedMatch.pending || (m && m.sessionId && selectedMatch.id !== String(m.sessionId).toLowerCase())) m = null;
     // 重新有数据了 → 从「过期隐藏」状态恢复（并重新腾出空隙）
     if (el.classList.contains("zcsb-stale")) el.classList.remove("zcsb-stale");
     var idle = !m || !m.sessionId;
     el.classList.toggle("zcsb-idle", idle);
 
     if (idle) {
-      el.innerHTML = ICO_GAUGE + '<span class="zcsb-mut">等待 Codex 会话…</span>';
+      el.innerHTML = '<button type="button" class="cxsb-waiting" data-panel="speed">' + ICO_GAUGE + '<span class="zcsb-mut">等待 Codex 会话…</span></button>';
       layout(el);
+      if (tipOn && !el.classList.contains('zcsb-hidden')) {
+        var waitingTip = tipEl();
+        waitingTip.innerHTML = '<div class="zcsb-tip-h">状态栏设置</div>' + diagnosticMarkup();
+        waitingTip.style.display = 'block';
+        positionTip(waitingTip);
+      }
       return;
     }
 
@@ -870,6 +896,10 @@
     t.style.left = Math.round(Math.max(4, Math.min(r.left, vw - t.offsetWidth - 6))) + "px";
     t.style.top = Math.max(4, Math.round(r.top - t.offsetHeight - 8)) + "px";
   }
+  function diagnosticMarkup() {
+    return '<label class="cxsb-footer"><span>记录诊断日志</span><input type="checkbox" data-cxsb-diagnostic' +
+      (diagnosticEnabled() ? ' checked' : '') + '></label>';
+  }
   function showTip() {
     var t = tipEl();
     if (!t || !lastTip) return;
@@ -900,6 +930,7 @@
     html += '<div class="cxsb-chart"><div class="cxsb-chart-head"><span>近期吞吐与缓存</span><span data-chart-time></span></div><div class="cxsb-sub" data-chart-round></div><canvas width="552" height="104" data-cxsb-chart aria-label="按轮次显示吞吐与缓存"></canvas><div class="cxsb-legend"><span><i></i><span data-chart-speed></span></span><span><i></i><span data-chart-cache></span></span></div></div>';
     html += grid(lastTip.timings, ' cxsb-timings');
     html += '<div class="cxsb-footer"><span>显示 / 隐藏</span><kbd>Ctrl + Alt + Shift + U</kbd></div>';
+    html += diagnosticMarkup();
     t.innerHTML = html;
     t.style.display = "block";
     updateTrend(t);
@@ -1045,6 +1076,11 @@
         updateTrend(t);
       });
       t.addEventListener('change', function (event) {
+        if (event.target.matches('[data-cxsb-diagnostic]')) {
+          try { localStorage.setItem(DIAGNOSTIC_KEY, event.target.checked ? '1' : '0'); }
+          catch (error) { event.target.checked = diagnosticEnabled(); }
+          return;
+        }
         if (event.target.matches('[data-price-mode]')) {
           syncPricingMode(t);
           return;
@@ -1094,7 +1130,7 @@
     var bar = document.getElementById(BAR_ID), tip = document.getElementById(TIP_ID);
     if (bar && bar.contains(event.target) && !bar.classList.contains('zcsb-hidden') && !bar.classList.contains('zcsb-stale')) {
       event.preventDefault(); event.stopPropagation();
-      var nextPanel = event.target.closest('.zcsb-seg[data-panel]')?.dataset.panel;
+      var nextPanel = event.target.closest(':is(.zcsb-seg,.cxsb-waiting)[data-panel]')?.dataset.panel;
       if (!nextPanel) { if (tipOn) { tipOn = false; hideTip(); } return; }
       tipOn = !tipOn || nextPanel !== panelKind;
       panelKind = nextPanel;
@@ -1269,9 +1305,16 @@
   } catch (e) { /* ignore */ }
   window.__codexSB = {
     version: VERSION,
+    selectedThread: function () {
+      var selection = selectedLocalThread();
+      return selection && !selection.pending ? selection.id : null;
+    },
     /* 立刻按当前页面状态重算一次（交互踢脚用的就是它） */
     kick: function () { kick(); return true; },
-    update: function (m) {
+    update: function (m, logDefault) {
+      if (typeof logDefault === 'boolean' && diagnosticDefault !== logDefault) {
+        diagnosticDefault = logDefault;
+      }
       last = m || null;
       lastSeen = Date.now();
       saveCache(last);
@@ -1280,6 +1323,14 @@
       var el = document.getElementById(BAR_ID);
       if (el) layout(el);     // 从过期状态回来时，立刻把输入框重新抬上去，不用等下一次心跳
       return true;
+    },
+    diagnostic: function () {
+      if (!diagnosticEnabled()) return { enabled:false };
+      var bar = document.getElementById(BAR_ID);
+      var status = bar && bar.getBoundingClientRect().width > 0
+        ? (bar.classList.contains('zcsb-idle') ? 'waiting-for-thread-data' : 'visible')
+        : (bar && bar.classList.contains('zcsb-stale') ? 'stale' : userHidden ? 'user-hidden' : 'layout-hidden');
+      return { enabled:true, status:status };
     },
     /* 调试/自检用：当前条的位置与它下面那段空隙 */
     probe: function () {

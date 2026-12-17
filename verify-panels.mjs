@@ -27,7 +27,7 @@ function call(method, params) {
       socket.removeEventListener('message', receive);
       clearTimeout(timeout);
       const error = reply.error || reply.result?.exceptionDetails;
-      if (error) reject(new Error(error.text || error.message));
+      if (error) reject(new Error(error.exception?.description || error.text || error.message));
       else resolve(reply.result);
     }
     socket.addEventListener('message', receive);
@@ -53,6 +53,47 @@ if (process.argv.includes('--waiting')) {
     if (process.argv.includes('--screenshots')) {
       const result = await call('Page.captureScreenshot', {format:'png', clip:state.clip});
       await writeFile(new URL('./docs/images/composer-waiting.png', import.meta.url), Buffer.from(result.data, 'base64'));
+    }
+    if (process.argv.includes('--diagnostics')) {
+      const log = new URL('./statusbar-9224.log', import.meta.url);
+      const size = () => statSync(log, {throwIfNoEntry:false})?.size ?? 0;
+      const original = await evaluate(() => localStorage.getItem('cxsb:diagnostic-log'));
+      try {
+        await evaluate(() => document.querySelector('#cxsb-bar .cxsb-waiting').click());
+        const settings = await evaluate(() => {
+          const tip = document.getElementById('cxsb-tip');
+          const rect = tip.getBoundingClientRect();
+          return { hasSwitch:!!tip.querySelector('[data-cxsb-diagnostic]'), clip:{x:rect.left,y:rect.top,width:rect.width,height:rect.height,scale:1} };
+        });
+        assert(settings.hasSwitch && settings.clip.width > 0);
+        if (process.argv.includes('--screenshots')) {
+          const result = await call('Page.captureScreenshot', {format:'png', clip:settings.clip});
+          await writeFile(new URL('./docs/images/diagnostics.png', import.meta.url), Buffer.from(result.data, 'base64'));
+        }
+        await evaluate(() => {
+          const input = document.querySelector('[data-cxsb-diagnostic]');
+          if (input.checked) input.click();
+        });
+        await new Promise(resolve => setTimeout(resolve, 3300));
+        const before = size();
+        await evaluate(() => document.querySelector('[data-cxsb-diagnostic]').click());
+        await new Promise(resolve => setTimeout(resolve, 3300));
+        assert(await evaluate(() => window.__codexSB.diagnostic().enabled));
+        assert(size() > before || (size() < before && before >= 256 * 1024));
+        assert.match(readFileSync(log, 'utf8').trim().split('\n').at(-1), /waiting-for-thread-data/);
+        const enabledSize = size();
+        await evaluate(() => document.querySelector('[data-cxsb-diagnostic]').click());
+        await new Promise(resolve => setTimeout(resolve, 3300));
+        assert.equal(await evaluate(() => window.__codexSB.diagnostic().enabled), false);
+        assert.equal(size(), enabledSize);
+        console.log('PASS: diagnostic checkbox enables and disables file logging without a restart');
+      } finally {
+        await call('Runtime.evaluate', {expression:`(() => {
+          const original = ${JSON.stringify(original)}, key = 'cxsb:diagnostic-log';
+          if (original === null) localStorage.removeItem(key); else localStorage.setItem(key, original);
+          document.body.click();
+        })()`});
+      }
     }
     console.log('PASS: new composer shows a placeholder without stale metrics');
   } finally {

@@ -76,8 +76,9 @@ const note = (...a) => { console.log("[" + ts() + "]", ...a); };
 const diagnosticPath = path.join(HERE, "statusbar-" + OPTS.port + ".log");
 let lastDiagnosticState;
 let diagnosticUnavailable = false;
+let diagnosticsEnabled = OPTS.diagnosticLog;
 function diagnostic(event, state) {
-  if (!OPTS.diagnosticLog || diagnosticUnavailable) return;
+  if (!diagnosticsEnabled || diagnosticUnavailable) return;
   if (event === "visibility") {
     if (state === lastDiagnosticState) return;
     lastDiagnosticState = state;
@@ -679,9 +680,7 @@ function overlaySource() {
 function pushExpr(m) {
   // 顺带回一个存活标记：页面上那份 overlay 可能自己没了。missing 让守护进程下一拍重装。
   return "(window.__codexSB&&window.__codexSB.update)"
-    + "?(window.__codexSB.update(" + JSON.stringify(m) + ")," + (OPTS.diagnosticLog
-      ? `(() => { const bar = document.getElementById('cxsb-bar'); if (bar?.getBoundingClientRect().width > 0) return bar.classList.contains('zcsb-idle') ? 'waiting-for-thread-data' : 'visible'; if (bar?.classList.contains('zcsb-stale')) return 'stale'; if (localStorage.getItem('cxsb:user-hidden') === '1') return 'user-hidden'; return 'layout-hidden'; })()`
-      : "'live'") + ")"
+    + "?(window.__codexSB.update(" + JSON.stringify(m) + "," + OPTS.diagnosticLog + "),window.__codexSB.diagnostic?.() ?? 'missing')"
     + ":'missing'";
 }
 
@@ -884,7 +883,7 @@ async function run() {
       await ensureInjected();
       if (!injected) return;
 
-      const active = await cdp.send("Runtime.evaluate", { expression: `(() => { const rows = [...document.querySelectorAll('[data-app-action-sidebar-thread-selected="true"][data-app-action-sidebar-thread-id]')].filter(e => {const r=e.getBoundingClientRect();return r.width>0&&r.height>0&&getComputedStyle(e).visibility!=='hidden';}); if (rows.length !== 1) return null; const id=rows[0].getAttribute('data-app-action-sidebar-thread-id') || ''; const m=/^local:([0-9a-f-]{36})$/i.exec(id); return m ? m[1] : null; })()`, returnByValue: true });
+      const active = await cdp.send("Runtime.evaluate", { expression: "window.__codexSB?.selectedThread?.() ?? null", returnByValue: true });
       const selected = active?.result?.value || null;
       const m = metricsFor(OPTS.session || selected, true);
       if (m.sessionId !== lastSession) {
@@ -903,7 +902,13 @@ async function run() {
           note("页面上没有统计条了（__codexSB 不在），下一拍重新注入");
           return;
         }
-        const status = r?.result?.value;
+        const result = r?.result?.value;
+        if (typeof result?.enabled === "boolean" && diagnosticsEnabled !== result.enabled) {
+          diagnosticsEnabled = result.enabled;
+          lastDiagnosticState = undefined;
+          diagnostic("worker", "enabled");
+        }
+        const status = result?.status;
         diagnostic("visibility", status !== "layout-hidden" ? status ?? "unknown" : !selected && !OPTS.session ? "no-selected-local-thread" : !m.sessionId ? "thread-unavailable" : status);
         if (key !== lastPush) {
           lastPush = key;
