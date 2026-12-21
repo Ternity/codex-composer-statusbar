@@ -1,0 +1,6 @@
+{
+  "enabled": true,
+  "scheme": "http",
+  "host": "proxy.example.com",
+  "port": 7890
+}

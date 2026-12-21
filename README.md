@@ -36,7 +36,26 @@ Windows 上的 Codex Desktop 输入框状态栏，显示最近可计时输出速
 pwsh -NoProfile -File .\install.ps1
 ```
 
-从开始菜单运行 **Codex 状态栏**。原有 Codex 入口不变；请通过新入口启动。若 Codex 已通过原入口启动，须彻底退出后再运行新入口。安装器不会覆盖同名快捷方式，不设置开机自启。
+从开始菜单运行 **Codex 状态栏**。原有 Codex 入口不变；请通过新入口启动。若 Codex 已运行但没有启用调试端口，启动器会说明原因，并提供「重启 Codex 并恢复状态栏」。请先保存工作；点「取消」不会关闭 Codex。若无法正常退出，启动器不会强杀进程，请从 Codex 菜单退出后重试。安装器不会覆盖同名快捷方式，不设置开机自启，也不更改商店更新设置。
+
+从旧版升级后，可运行 `pwsh -NoProfile -File .\install.ps1 -Repair` 更新现有的「Codex 状态栏」快捷方式。修复只更新指向同一安装的快捷方式，并以正常窗口模式启动，避免把恢复提示藏在后台。插件目录的 `launcher-9224.log` 仅记录启动器是否启动、恢复窗口是否显示或激活、以及确认、取消或失败等状态，不记录会话信息。
+
+### 启动时代理（可选）
+
+启动器可在启动 Codex Desktop 时同时注入进程级代理，并保留状态栏所需的 `--remote-debugging-port`。默认从本目录的 `proxy.json` 读取配置；复制 `proxy.example.json` 为 `proxy.json` 后修改即可，该文件已加入 `.gitignore`：
+
+```json
+{
+  "enabled": true,
+  "scheme": "http",
+  "host": "proxy.example.com",
+  "port": 7890
+}
+```
+
+`host` 只填主机名或 IP，`port` 为 1–65535，`scheme` 支持 `http`、`https`、`socks5`、`socks5h`；`enabled: false` 可关闭。开启、更改或关闭代理后，再点「Codex 状态栏」；如果运行中的 Codex 与新配置不一致，启动器会提示重启。取消不会改变当前 Codex 的代理。
+
+也可临时覆盖配置，例如 `.\start.ps1 -ProxyHost 10.0.0.2 -ProxyPort 8080`；`.\start.ps1 -NoProxy` 仅关闭本启动器为本次启动注入的代理，不会禁用系统代理。代理只注入新启动的 Codex 进程树（`HTTP_PROXY`、`HTTPS_PROXY`、`ALL_PROXY`、`NO_PROXY` 及 Chromium 的 `--proxy-server` / `--proxy-bypass-list`）；不会修改调用它的 PowerShell、状态栏进程、用户或系统代理环境，也不会更改 cc-switch 设置。启用时，回环地址绕过注入的代理，供 Codex 访问本机 cc-switch 使用。当前不支持代理认证凭据。
 
 ### 诊断日志（可选）
 

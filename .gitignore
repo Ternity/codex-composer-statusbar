@@ -2,6 +2,7 @@
 .daemon.lock
 .daemon.lock.tmp
 prices-backup-*.json
+proxy.json
 *.lnk
 node_modules/
 *.png
