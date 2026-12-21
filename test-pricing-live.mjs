@@ -33,8 +33,7 @@ const official = {
 try {
   const original = await evaluate(`localStorage.getItem('cxsb:prices:v1')`);
   const metrics = JSON.parse(await evaluate(`localStorage.getItem('cxsb:last')`));
-  const model = metrics.pricingUsage?.find(group => group.model === 'ccs-deepseek-2/deepseek-flash')?.model
-    || metrics.pricingUsage?.find(group => group.model)?.model || metrics.model;
+  const model = metrics.pricingUsage?.find(group => group.model && group.usageByHour?.length)?.model || metrics.model;
   const prices = {...JSON.parse(original || '{}'), [model]: official};
   const expected = pricing.sessionCostBreakdown(metrics, id => prices[id])?.total;
   assert(expected != null && expected > 0, 'live metrics must have hourly usage and prices for the recorded models');

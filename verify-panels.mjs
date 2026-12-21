@@ -264,7 +264,7 @@ try {
     assert(snapshots.slice(-3).includes(metrics.totalTokens), 'Live metric must match a recent native checkpoint');
     console.log('PASS: live cumulative Token matches a Codex checkpoint for the selected conversation');
   }
-  if (process.argv.includes('--screenshots')) {
+  if (process.argv.includes('--screenshots') || process.argv.includes('--composer-screenshot')) {
     await highlight(1);
     const composer = await evaluate(() => {
       const bar = document.querySelector('#cxsb-bar'), r = bar.getBoundingClientRect();
@@ -273,21 +273,30 @@ try {
         return rect.left <= r.left && rect.right >= r.right && rect.bottom >= r.bottom;
       });
       const box = surface.getBoundingClientRect();
-      const amount = bar.querySelector('[data-panel=pricing] > span:last-child');
-      const original = amount.textContent;
-      amount.textContent = /^\d/.test(original) ? '3.64' : '--';
-      amount.dataset.demoOriginal = original;
+      for (const [selector, demo] of [
+        ['[data-panel=pricing] > span:last-child', '3.64'],
+        ['.zcsb-rounds', '8轮 183步'],
+        ['[data-panel=speed] .zcsb-num', '156'],
+        ['.zcsb-control-cache', '89%'],
+        ['.zcsb-context-pct', '18%'],
+      ]) {
+        const field = bar.querySelector(selector);
+        field.dataset.demoOriginal = field.textContent;
+        field.textContent = demo;
+      }
       const x = Math.max(box.left, r.left - 14), y = r.top - 3;
       return {x,y,width:Math.min(box.right, r.right + 30)-x,height:r.height+6,scale:1};
     });
     const composerImage = await call('Page.captureScreenshot', {format:'png', clip:composer});
     await writeFile(new URL('./docs/images/composer.png', import.meta.url), Buffer.from(composerImage.data, 'base64'));
     await evaluate(() => {
-      const amount = document.querySelector('#cxsb-bar [data-demo-original]');
-      if (amount) { amount.textContent = amount.dataset.demoOriginal; delete amount.dataset.demoOriginal; }
+      for (const field of document.querySelectorAll('#cxsb-bar [data-demo-original]')) {
+        field.textContent = field.dataset.demoOriginal;
+        delete field.dataset.demoOriginal;
+      }
     });
     await highlight(-1);
-    for (const kind of ['speed', 'context', 'pricing']) {
+    for (const kind of process.argv.includes('--screenshots') ? ['speed', 'context', 'pricing'] : []) {
       const result = await call('Runtime.evaluate', {
         expression:`(() => {
           document.body.click();
@@ -369,8 +378,10 @@ try {
 } finally {
   await evaluate(() => {
     document.querySelector('[data-cxsb-demo]')?.remove();
-    const amount = document.querySelector('#cxsb-bar [data-demo-original]');
-    if (amount) { amount.textContent = amount.dataset.demoOriginal; delete amount.dataset.demoOriginal; }
+    for (const field of document.querySelectorAll('#cxsb-bar [data-demo-original]')) {
+      field.textContent = field.dataset.demoOriginal;
+      delete field.dataset.demoOriginal;
+    }
     document.body.click();
   }).catch(() => {});
   socket.close();

@@ -3,6 +3,15 @@
 .daemon.lock.tmp
 prices-backup-*.json
 proxy.json
+proxy.local.json
+.env
+.env.*
+!.env.example
+*.jsonl
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+capture-panel.mjs
 *.lnk
 node_modules/
 *.png

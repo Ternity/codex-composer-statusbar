@@ -8,8 +8,6 @@ Windows 上的 Codex Desktop 输入框状态栏，显示最近可计时输出速
 
 状态栏位于输入框底部，从左到右为三组：预估费用、轮次步数 · 输出速度、缓存命中率与上下文已用比例。鼠标悬停时，每组独立显示灰色胶囊衬底。原生上下文圆环保留在上下文百分比右侧。模型名称较长或窗口较窄时，先压缩间距和图标，再收起金额和重复的上下文百分比，优先保留轮步数、速度和缓存命中率。空间极窄时只保留会话统计入口，不遮挡原生控件。
 
-![Codex 输入框底部的状态栏](docs/images/composer.png)
-
 状态栏优先跟随当前输入框关联的会话；输入框未提供会话标记时才回退到侧栏选中项。新会话尚未落盘时，输入框内会显示等待提示，不沿用上一条会话的数据。
 
 ![新会话的状态栏等待提示](docs/images/composer-waiting.png)
@@ -55,7 +53,7 @@ pwsh -NoProfile -File .\install.ps1
 
 `host` 只填主机名或 IP，`port` 为 1–65535，`scheme` 支持 `http`、`https`、`socks5`、`socks5h`；`enabled: false` 可关闭。开启、更改或关闭代理后，再点「Codex 状态栏」；如果运行中的 Codex 与新配置不一致，启动器会提示重启。取消不会改变当前 Codex 的代理。
 
-也可临时覆盖配置，例如 `.\start.ps1 -ProxyHost 10.0.0.2 -ProxyPort 8080`；`.\start.ps1 -NoProxy` 仅关闭本启动器为本次启动注入的代理，不会禁用系统代理。代理只注入新启动的 Codex 进程树（`HTTP_PROXY`、`HTTPS_PROXY`、`ALL_PROXY`、`NO_PROXY` 及 Chromium 的 `--proxy-server` / `--proxy-bypass-list`）；不会修改调用它的 PowerShell、状态栏进程、用户或系统代理环境，也不会更改 cc-switch 设置。启用时，回环地址绕过注入的代理，供 Codex 访问本机 cc-switch 使用。当前不支持代理认证凭据。
+也可临时覆盖配置，例如 `.\start.ps1 -ProxyHost proxy.example.com -ProxyPort 8080`；`.\start.ps1 -NoProxy` 仅关闭本启动器为本次启动注入的代理，不会禁用系统代理。代理只注入新启动的 Codex 进程树（`HTTP_PROXY`、`HTTPS_PROXY`、`ALL_PROXY`、`NO_PROXY` 及 Chromium 的 `--proxy-server` / `--proxy-bypass-list`）；不会修改调用它的 PowerShell、状态栏进程、用户或系统代理环境，也不会更改 cc-switch 设置。启用时，回环地址绕过注入的代理，供 Codex 访问本机 cc-switch 使用。当前不支持代理认证凭据。
 
 ### 诊断日志（可选）
 
