@@ -1,6 +1,33 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import pricing from './pricing-core.cjs';
+import { observeTurn, summarizePricingUsage } from './turn-metrics.mjs';
+
+test('session cost uses recorded provider models and deduplicates resumed requests', () => {
+  const first = {timeline: new Map(), rolloutThreadId: 'main'};
+  const resumed = {timeline: new Map(), rolloutThreadId: 'main'};
+  const record = (response_id, model, thread_id = 'main') => ({
+    type: 'token_usage_record', timestamp: '2026-12-14T01:00:00Z',
+    payload: {response_id, model, thread_id,
+      usage: {input_tokens: 1000000, cached_input_tokens: 0, cache_write_input_tokens: 0, output_tokens: 0}},
+  });
+  observeTurn(first, record('a', 'provider-a/flash'));
+  observeTurn(resumed, record('a', 'provider-a/flash'));
+  observeTurn(resumed, record('b', 'provider-b/flash'));
+  observeTurn(resumed, record('c', 'provider-b/flash', 'child'));
+  const pricingUsage = summarizePricingUsage([first, resumed]);
+  const metrics = {pricingUsage, model: 'gpt-selected-after-account-switch'};
+  const rates = {input: 2, cached: 0, write: 0, output: 0};
+  const prices = {
+    'provider-a/flash': rates,
+    'provider-b/flash': {...rates, schedule: pricing.SCHEDULE, peak: {...rates, input: 5}},
+  };
+  assert.deepEqual(pricing.sessionCostBreakdown(metrics, model => prices[model]),
+    {total: 7, peak: 5, offPeak: 0, timed: true});
+  assert.equal(pricing.sessionCostBreakdown(metrics, () => undefined), null);
+  observeTurn(resumed, record('unknown', null));
+  assert.equal(pricing.sessionCostBreakdown({...metrics, pricingUsage: summarizePricingUsage([first, resumed])}, model => prices[model]), null);
+});
 
 const flat = { input: 10, cached: 1, write: 5, output: 20 };
 const deepSeekFlash = {

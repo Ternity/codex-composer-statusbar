@@ -112,7 +112,7 @@
 (function () {
   "use strict";
 
-  var VERSION = 37;
+  var VERSION = 38;
   var PRICING = globalThis.CXSBPricing;
   if (!PRICING) throw new Error("pricing-core.cjs was not loaded before overlay-codex.js");
   if (window.__codexSB && window.__codexSB.version === VERSION) return;
@@ -193,7 +193,8 @@
        "#" + BAR_ID + ":is([data-density=compact],[data-density=essential]){gap:2px;letter-spacing:0;}",
        "#" + BAR_ID + ":is([data-density=compact],[data-density=essential]) .zcsb-seg{gap:.25em;padding-inline:.28em;}",
        "#" + BAR_ID + ":is([data-density=compact],[data-density=essential]) .zcsb-cache-icon,#" + BAR_ID + ":is([data-density=compact],[data-density=essential]) .zcsb-cache-icon svg{width:12px;height:12px;}",
-       "#" + BAR_ID + "[data-density=essential] [data-panel=pricing] .zcsb-value,#" + BAR_ID + "[data-density=essential] .zcsb-context-pct{display:none;}",
+       "#" + BAR_ID + "[data-density=essential]{font-size:10px!important;gap:1px;}",
+       "#" + BAR_ID + "[data-density=essential] .zcsb-seg{gap:.18em;padding-inline:.16em;}",
        "#" + BAR_ID + "[data-density=minimal] [data-panel=speed] > :not(.cxsb-icon){display:none;}",
        "#" + BAR_ID + "[data-density=minimal] :is([data-panel=pricing],[data-panel=context]){display:none;}",
        "#" + BAR_ID + " .zcsb-dot{opacity:.55;}",
@@ -767,9 +768,6 @@
   function readPrices(model) {
     try { return JSON.parse(localStorage.getItem(PRICE_KEY) || '{}')[model] || {}; } catch (e) { return {}; }
   }
-  function estimateCost(m, rates) {
-    return PRICING.estimateCost(m, rates);
-  }
 
   /* ---------- 渲染 ---------- */
   function render(m) {
@@ -797,23 +795,23 @@
     /* 本问（最近一轮）排在累计前面 —— 刚发完一问你最想看的就是这一轮的成绩。
        数字还没落盘（刚发出去、第一个请求还没回来）时给 -- 并转圈，而不是
        继续挂着上一轮的数字；轮次进行中数字会一段一段往上长。 */
-    var modelElement = document.querySelector('[data-composer-surface-variant] [data-model-selection-label]');
+    var surface = visibleComposerSurface();
+    var modelElement = surface && Array.from(surface.querySelectorAll('[data-model-selection-label]')).find(function (element) {
+      return element.getClientRects().length > 0 && getComputedStyle(element).visibility !== 'hidden';
+    });
     var currentModel = modelElement && modelElement.getAttribute('data-model-selection-label') || m.model || 'unknown';
-    var rates = readPrices(currentModel);
-    var costInfo = PRICING.costBreakdown(m, rates);
+    var costInfo = PRICING.sessionCostBreakdown(m, readPrices);
     var cost = costInfo ? costInfo.total : null;
     var speedIcon = '<span class="cxsb-icon"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8.5" r="5.5"/><path d="M8 8.5l2.4-2.4M6.4 1.5h3.2"/></svg></span>';
     var cacheIcon = '<span class="cxsb-icon zcsb-cache-icon"><svg viewBox="0 0 16 16" aria-hidden="true"><ellipse cx="8" cy="4" rx="5" ry="2"/><path d="M3 4v7c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 7.5c0 1.1 2.2 2 5 2s5-.9 5-2"/></svg></span>';
     var cacheClass = m.cacheHit == null ? '' : m.cacheHit < 80 ? ' cxsb-cache-low' : m.cacheHit < 90 ? ' cxsb-cache-mid' : ' cxsb-cache-high';
 
-    /* 上下文占用：Codex 会话越跑越长会悄悄变傻，这个数比「累计 tok/s」更有用。
-       真实 usage.input_tokens ÷ model_context_window，由注入器算好推过来；
-       到 35% 转琥珀、60% 转红 —— 和交接阈值的口径一致。 */
+    /* 上下文占用优先使用当前会话日志，与弹窗一致。 */
     var ctx = "--";
     var ctxCls = "";
-    var ring = contextRing(visibleComposerSurface());
+    var ring = contextRing(surface);
     var ringMatch = ring && /([\d.]+)\s*%/.exec(ring.getAttribute('aria-label') || '');
-    var used = ringMatch ? Number(ringMatch[1]) : null;
+    var used = Number.isFinite(m.contextPct) ? m.contextPct : ringMatch ? Number(ringMatch[1]) : null;
     if (used != null && isFinite(used)) {
       var remaining = Math.max(0, Math.min(100, 100 - used));
       ctx = Math.round(used) + "%";
@@ -865,6 +863,10 @@
     ];
     lastTip = { rows: panelKind === 'context' ? contextRows : rows, timings: panelKind === 'context' ? [] : timings, model: currentModel, context: m.contextPct, trend: m.trend || [] };
     lastTip.availableModels = Array.isArray(m.availableModels) ? m.availableModels : [];
+    var historicalModels = (m.pricingUsage || []).map(function (group) { return group.model; }).concat(m.model);
+    lastTip.availableModels = lastTip.availableModels.concat(historicalModels.filter(function (id, index) {
+      return id && historicalModels.indexOf(id) === index && !lastTip.availableModels.some(function (model) { return (model.id || model) === id; });
+    }));
     if (tipOn) {
       var tip = document.getElementById(TIP_ID);
       // Keep unsaved edits when new metrics arrive.
@@ -967,7 +969,7 @@
     });
     html += '</div>';
     html += '<div class="cxsb-price-row"><span>每个模型单独保存</span><button type="button" data-save-prices>保存</button></div>';
-    html += '<div class="cxsb-price-msg" data-price-note>' + pricingModeNote(timed) + '</div><div class="cxsb-price-msg">费用为估算值；混用模型、价格变化或上游计费口径不同会产生偏差。</div><div class="cxsb-price-msg" data-price-status></div>';
+    html += '<div class="cxsb-price-msg" data-price-note>' + pricingModeNote(timed) + '</div><div class="cxsb-price-msg">按历史请求模型估算；价格变化或上游计费口径不同会产生偏差。</div><div class="cxsb-price-msg" data-price-status></div>';
     return html;
   }
   function pricingModeNote(timed) {

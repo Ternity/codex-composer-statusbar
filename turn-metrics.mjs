@@ -31,6 +31,12 @@ export function observeTurn(state, record) {
   if (type === 'token_usage_record') {
     const owner = typeof payload.thread_id === 'string' ? payload.thread_id.toLowerCase() : null;
     if (owner && state.rolloutThreadId && owner !== state.rolloutThreadId) return;
+    if (payload.usage) {
+      state.pricingRequests ??= new Map();
+      state.pricingRequests.set(payload.response_id || Symbol(), {
+        model: payload.model || null, time: Date.parse(record.timestamp), usage: payload.usage,
+      });
+    }
     if (owner && owner === state.rolloutThreadId) {
       state.threadTokenTotal = usageTotal(payload.thread_token_usage) ?? state.threadTokenTotal;
     }
@@ -94,6 +100,38 @@ export function observeTurn(state, record) {
         : null;
     }
   }
+}
+
+export function summarizePricingUsage(parts) {
+  const requests = new Map();
+  for (const part of parts) for (const [id, request] of part.pricingRequests || []) {
+    requests.set(id, request);
+  }
+  const groups = new Map();
+  for (const {model, time, usage} of requests.values()) {
+    let group = groups.get(model);
+    if (!group) groups.set(model, group = {
+      model, inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0,
+      hours: new Map(), hasMissingTime: false,
+    });
+    const {input_tokens: input, cached_input_tokens: cached, cache_write_input_tokens: write, output_tokens: output} = usage;
+    const valid = n => Number.isSafeInteger(n) && n >= 0;
+    group.inputTokens = valid(input) ? group.inputTokens + input : NaN;
+    group.cacheReadTokens = valid(cached) ? group.cacheReadTokens + cached : NaN;
+    group.cacheWriteTokens = group.cacheWriteTokens !== null && valid(write) ? group.cacheWriteTokens + write : null;
+    group.outputTokens = valid(output) ? group.outputTokens + output : NaN;
+    if (!Number.isFinite(time)) { group.hasMissingTime = true; continue; }
+    const hour = Math.floor(time / 3600000) * 3600000;
+    const bucket = group.hours.get(hour) || {hour, input: 0, cached: 0, write: 0, output: 0};
+    bucket.input = valid(input) ? bucket.input + input : NaN;
+    bucket.cached = valid(cached) ? bucket.cached + cached : NaN;
+    bucket.write = bucket.write !== null && valid(write) ? bucket.write + write : null;
+    bucket.output = valid(output) ? bucket.output + output : NaN;
+    group.hours.set(hour, bucket);
+  }
+  return [...groups.values()].map(({hours, hasMissingTime, ...group}) => ({
+    ...group, usageByHour: hasMissingTime ? [] : [...hours.values()],
+  }));
 }
 
 function intervalLength(items) {

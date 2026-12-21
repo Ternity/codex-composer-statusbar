@@ -92,9 +92,9 @@
       return result;
     }
 
-    if (!validRateSet(rates) || metrics.cacheWriteTokens == null) return null;
-    var input = Number(metrics.inputTokens), cached = Number(metrics.cacheReadTokens);
-    var written = Number(metrics.cacheWriteTokens), output = Number(metrics.outputTokens);
+    if (!validRateSet(rates)) return null;
+    var input = metrics.inputTokens, cached = metrics.cacheReadTokens;
+    var written = metrics.cacheWriteTokens, output = metrics.outputTokens;
     if (![input, cached, written, output].every(finiteNonNegative) || cached + written > input) return null;
     var total = rateCost({ input: input, cached: cached, write: written, output: output }, rates);
     return Number.isFinite(total) && total >= 0 ? { total: total, peak: 0, offPeak: total, timed: false } : null;
@@ -105,10 +105,34 @@
     return breakdown ? breakdown.total : null;
   }
 
+  function sessionCostBreakdown(metrics, readRates) {
+    var usage = Array.isArray(metrics.pricingUsage) ? metrics.pricingUsage : [];
+    var identified = usage.filter(function (group) { return !!group.model; });
+    // Older logs may only expose session totals. Never use the compose picker's
+    // model for those totals: the account/model can change without a new request.
+    if (!identified.length) return metrics.model ? costBreakdown(metrics, readRates(metrics.model)) : null;
+    var result = { total: 0, peak: 0, offPeak: 0, timed: false };
+    for (var i = 0; i < usage.length; i++) {
+      var group = usage[i];
+      var model = group.model;
+      if (!model) return null;
+      var cost = costBreakdown(group, readRates(model));
+      if (!cost) return null;
+      result.total += cost.total;
+      if (cost.timed) {
+        result.peak += cost.peak;
+        result.offPeak += cost.offPeak;
+        result.timed = true;
+      }
+    }
+    return result;
+  }
+
   return Object.freeze({
     DEEPSEEK_CN_HOLIDAYS: DEEPSEEK_CN_HOLIDAYS,
     SCHEDULE: SCHEDULE,
     costBreakdown: costBreakdown,
+    sessionCostBreakdown: sessionCostBreakdown,
     estimateCost: estimateCost,
     isDeepSeekPeakAt: isDeepSeekPeakAt,
     isTimedRates: isTimedRates,

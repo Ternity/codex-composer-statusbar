@@ -29,7 +29,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { observeTurn, sessionTokenTotal, summarizeTurns } from "./turn-metrics.mjs";
+import { observeTurn, sessionTokenTotal, summarizeTurns, summarizePricingUsage } from "./turn-metrics.mjs";
 import { pickPage } from "./debug-target.mjs";
 
 // node:sqlite 仍会发 ExperimentalWarning，这里只压掉这一条
@@ -522,7 +522,9 @@ function readMetrics(hint, requireExact = false) {
   const previous = historySummaries.get(thread.id);
   const unchanged = previous && previous.parts.length === parts.length &&
     parts.every((part, i) => part === previous.parts[i] && part.offset === previous.offsets[i]);
-  const summary = unchanged ? previous.summary : { ...summarizeTurns(parts), totalTokens: sessionTokenTotal(parts) };
+  const summary = unchanged ? previous.summary : {
+    ...summarizeTurns(parts), totalTokens: sessionTokenTotal(parts), pricingUsage: summarizePricingUsage(parts),
+  };
   if (!unchanged) historySummaries.set(thread.id, {parts, offsets: parts.map(part => part.offset), summary});
   const usageHours = new Map();
   for (const part of parts) {

@@ -102,6 +102,14 @@ if (process.argv.includes('--waiting')) {
   process.exit(0);
 }
 try {
+  const waitUntil = Date.now() + 15000;
+  while (!(await evaluate(() => {
+    const bar = document.querySelector('#cxsb-bar');
+    return (bar?.getBoundingClientRect().width ?? 0) > 0 && !!bar.querySelector('[data-panel=context]');
+  }))) {
+    assert(Date.now() < waitUntil, 'Open a populated Codex conversation to verify the visible status bar');
+    await new Promise(resolve => setTimeout(resolve, 250));
+  }
   await call('DOM.enable', {});
   await call('CSS.enable', {});
   const {root} = await call('DOM.getDocument', {});
@@ -133,14 +141,22 @@ try {
     };
     const first = hover(r.left + 2), last = hover(r.right - 2);
     const speed = tip.innerText;
+    const composer = [...document.querySelectorAll('[data-composer-surface-variant]')].filter(el => {
+      const r = el.getBoundingClientRect(), css = getComputedStyle(el);
+      return r.width > 60 && r.height > 6 && r.bottom > 0 && r.top < innerHeight && css.visibility !== 'hidden';
+    }).sort((a, b) => b.getBoundingClientRect().bottom - a.getBoundingClientRect().bottom)[0];
+    const label = [...composer.querySelectorAll('[data-model-selection-label]')].find(el =>
+      el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden');
+    const modelMatches = !label || tip.querySelector('.cxsb-sub').textContent === '当前模型 · ' + label.getAttribute('data-model-selection-label');
     bar.querySelector('[data-panel=context]').click();
     const context = tip.innerText;
-    return {first, last, speed, context, noChart:!tip.querySelector('canvas')};
+    return {first, last, speed, context, modelMatches, noChart:!tip.querySelector('canvas')};
   });
   assert.notEqual(data.first, data.last);
   assert.match(data.speed, /模型用时[\s\S]*工具用时[\s\S]*首 Token 延迟/);
   assert.match(data.context, /上下文窗口[\s\S]*缓存复用[\s\S]*最近请求未缓存/);
   assert(data.noChart);
+  assert(data.modelMatches, 'Model label must come from the active composer');
   console.log('PASS: hover selects different rounds; speed and context open independently');
   const groups = await evaluate(() => {
     document.body.click();
@@ -200,7 +216,8 @@ try {
       surface.append(blocker);
       await settle();
       const b = bar.getBoundingClientRect(), s = surface.getBoundingClientRect(), r = ring.getBoundingClientRect();
-      const metrics = ['.zcsb-rounds', '[data-panel=speed] .zcsb-value', '.zcsb-control-cache'].map(selector => {
+      const metrics = ['.zcsb-rounds', '[data-panel=speed] .zcsb-value', '.zcsb-control-cache',
+        '[data-panel=pricing] .zcsb-value', '.zcsb-context-pct'].map(selector => {
         const metric = bar.querySelector(selector);
         return (metric?.getBoundingClientRect().width ?? 0) > 0 ? metric.textContent : '';
       });
@@ -219,8 +236,10 @@ try {
     assert.match(narrow.metrics[0], /\d+轮\s*\d+步/);
     assert.match(narrow.metrics[1], /(?:\d+|--) tok\/s/);
     assert.match(narrow.metrics[2], /^(?:\d+%|--)$/);
+    assert.match(narrow.metrics[3], /^(?:\d+\.\d{2}|--)$/);
+    assert.match(narrow.metrics[4], /^(?:\d+%|--)$/);
     assert(narrow.cacheIconVisible, 'The cache icon must remain visible to the left of the cache hit rate');
-    console.log('PASS: compact bar retains round/step counts, speed, and cache hit rate without covering the native ring');
+    console.log('PASS: compact bar retains cost, round/step counts, speed, cache hit rate, and context without covering the native ring');
   }
   if (process.argv.includes('--live-usage')) {
     const metrics = await evaluate(() => {
@@ -256,7 +275,7 @@ try {
       const box = surface.getBoundingClientRect();
       const amount = bar.querySelector('[data-panel=pricing] > span:last-child');
       const original = amount.textContent;
-      amount.textContent = '--';
+      amount.textContent = /^\d/.test(original) ? '3.64' : '--';
       amount.dataset.demoOriginal = original;
       const x = Math.max(box.left, r.left - 14), y = r.top - 3;
       return {x,y,width:Math.min(box.right, r.right + 30)-x,height:r.height+6,scale:1};

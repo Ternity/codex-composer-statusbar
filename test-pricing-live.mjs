@@ -33,13 +33,16 @@ const official = {
 try {
   const original = await evaluate(`localStorage.getItem('cxsb:prices:v1')`);
   const metrics = JSON.parse(await evaluate(`localStorage.getItem('cxsb:last')`));
-  const expected = pricing.estimateCost(metrics, official);
-  assert(expected != null && expected > 0, 'live metrics must contain hourly usage');
+  const model = metrics.pricingUsage?.find(group => group.model === 'ccs-deepseek-2/deepseek-flash')?.model
+    || metrics.pricingUsage?.find(group => group.model)?.model || metrics.model;
+  const prices = {...JSON.parse(original || '{}'), [model]: official};
+  const expected = pricing.sessionCostBreakdown(metrics, id => prices[id])?.total;
+  assert(expected != null && expected > 0, 'live metrics must have hourly usage and prices for the recorded models');
   const source = readFileSync(new URL('./overlay-codex.js', import.meta.url), 'utf8');
   const version = Number(/\bvar VERSION = (\d+);/.exec(source)?.[1]);
   assert.equal(await evaluate(`window.__codexSB?.version`), version);
   const result = await evaluate(`(() => {
-    const key = 'cxsb:prices:v1', model = 'ccs-deepseek-2/deepseek-flash';
+    const key = 'cxsb:prices:v1', model = ${JSON.stringify(model)};
     const original = localStorage.getItem(key);
     try {
       document.body.click();
