@@ -25,12 +25,15 @@ function New-CodexProxyStartInfo([string]$Exe, [int]$Port, [string]$ProxyUrl) {
 if ($ProxyUrl) {
     $app = Get-AppxPackage -Name OpenAI.Codex
     if (-not $app) { throw '找不到 Codex Desktop 的 Microsoft Store 版本。' }
-    $exe = Join-Path $app.InstallLocation 'app\ChatGPT.exe'
-    if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "找不到 Codex 可执行文件：$exe" }
+    $aliasPath = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\chatgpt-desktop.exe'
+    if (-not (Test-Path -LiteralPath $aliasPath -PathType Leaf)) {
+        throw '找不到 chatgpt-desktop.exe。请在 Windows 设置的“应用执行别名”中启用 ChatGPT。'
+    }
 
-    # 直接启动真实 EXE 才能让 Electron 与它拉起的 codex.exe 继承进程级代理环境变量。
-    # Chromium 自身的网络栈不读取 HTTP(S)_PROXY，因此同时传代理启动参数并保留调试端口。
-    $process = [Diagnostics.Process]::Start((New-CodexProxyStartInfo -Exe $exe -Port $Port -ProxyUrl $ProxyUrl))
+    # 通过应用执行别名保留 Skydive 所需的 MSIX 包身份，并传入仅供子进程使用的代理环境。
+    $startInfo = New-CodexProxyStartInfo -Exe $aliasPath -Port $Port -ProxyUrl $ProxyUrl
+    $startInfo.WorkingDirectory = Join-Path $app.InstallLocation 'app'
+    $process = [Diagnostics.Process]::Start($startInfo)
     $process.Dispose()
     return
 }

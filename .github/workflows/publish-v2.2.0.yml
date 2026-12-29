@@ -1,0 +1,22 @@
+name: Publish v2.2.0
+on:
+  push:
+    tags: ['v2.2.0']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Publish verified tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create v2.2.0 --verify-tag --title 'v2.2.0 · Windows 代理启动兼容性' --notes-file - <<'NOTES'
+          - 代理模式通过 Windows 应用执行别名启动 Codex，保留 MSIX 包身份；代理变量仍只传给 Codex 进程树。
+          - 保留 v2.1.0 的侧栏会话用量、订阅额度和输入框状态栏。
+
+          Git 用户可在原目录更新 main，再从「Codex 状态栏」启动。若代理模式提示找不到应用执行别名，请在 Windows 设置中启用 ChatGPT 的应用执行别名。原有代理配置和模型单价不需要重设。
+          NOTES
