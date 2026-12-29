@@ -34,6 +34,7 @@ try {
   const original = await evaluate(`localStorage.getItem('cxsb:prices:v1')`);
   const metrics = JSON.parse(await evaluate(`localStorage.getItem('cxsb:last')`));
   const model = metrics.pricingUsage?.find(group => group.model && group.usageByHour?.length)?.model || metrics.model;
+  metrics.pricingUsage = (metrics.pricingUsage || []).filter(group => group.model === model);
   const prices = {...JSON.parse(original || '{}'), [model]: official};
   const expected = pricing.sessionCostBreakdown(metrics, id => prices[id])?.total;
   assert(expected != null && expected > 0, 'live metrics must have hourly usage and prices for the recorded models');
@@ -43,7 +44,9 @@ try {
   const result = await evaluate(`(() => {
     const key = 'cxsb:prices:v1', model = ${JSON.stringify(model)};
     const original = localStorage.getItem(key);
+    const live = JSON.parse(localStorage.getItem("cxsb:last"));
     try {
+      window.__codexSB.update({...live, subscriptionQuota:null, pricingUsage:(live.pricingUsage || []).filter(group => group.model === model)});
       document.body.click();
       document.querySelector('#cxsb-bar [data-panel=pricing]').click();
       const tip = document.getElementById('cxsb-tip');
@@ -73,6 +76,7 @@ try {
       return okay;
     } finally {
       if (original == null) localStorage.removeItem(key); else localStorage.setItem(key, original);
+      window.__codexSB.update(live);
       window.__codexSB.kick();
       document.body.click();
     }

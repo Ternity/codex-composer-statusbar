@@ -14,7 +14,8 @@ try {
    const [cost,speed,context]=bar.querySelectorAll('.zcsb-seg');
    cost.click();
    const pricing=document.querySelector('#cxsb-tip');
-   const pricingOpen=tipVisible()&&pricing.querySelectorAll('[data-price]').length===4;
+   const subscription=cost.getAttribute('aria-label')==='订阅额度';
+   const pricingOpen=tipVisible()&&(subscription ? pricing.innerText.includes('Codex 订阅额度') : pricing.querySelectorAll('[data-price]').length===4);
    cost.click();
    const pricingClosed=!tipVisible();
    cost.click();

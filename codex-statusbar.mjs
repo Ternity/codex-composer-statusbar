@@ -31,6 +31,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { observeTurn, sessionTokenTotal, summarizeTurns, summarizePricingUsage } from "./turn-metrics.mjs";
 import { pickPage } from "./debug-target.mjs";
+import { newContextUsage, observeContextUsage } from "./context-usage.mjs";
+import { observeSubscriptionQuota, resolveSubscriptionQuota } from "./subscription-quota.mjs";
 
 // node:sqlite 仍会发 ExperimentalWarning，这里只压掉这一条
 process.on("warning", (w) => {
@@ -279,6 +281,8 @@ function newScanState() {
     timeline: new Map(),
     activeTurn: null,
     contextCache: null,
+    contextUsage: newContextUsage(),
+    subscription: {provider:null, quota:null},
     usageByHour: new Map(),
   };
 }
@@ -295,8 +299,16 @@ const RE_USER_TEXT = /"role":"user","content":\[\{"type":"input_text","text":"((
 
 function feedLine(s, line) {
   if (!line.startsWith("{")) return;
-  if (/"(?:task_started|task_complete|turn_context|item_completed|token_usage_record|token_count)"/.test(line)) {
-    try { observeTurn(s, JSON.parse(line)); } catch (error) {}
+  const timing = /"(?:task_started|task_complete|turn_context|item_completed|token_usage_record|token_count)"/.test(line);
+  const context = /"type"\s*:\s*"(?:response_item|compacted|task_started|turn_aborted|token_usage_record|token_count)"/.test(line);
+  const subscription = /"type"\s*:\s*"(?:session_meta|thread_settings_applied|token_count)"/.test(line);
+  if (timing || context || subscription) {
+    try {
+      const entry = JSON.parse(line);
+      if (timing) observeTurn(s, entry);
+      if (context) observeContextUsage(s.contextUsage, entry);
+      if (subscription) observeSubscriptionQuota(s.subscription, entry);
+    } catch (error) {}
   }
   if (line.includes('"type":"token_usage_record"')) {
     s.steps++;
@@ -496,6 +508,8 @@ function readMetrics(hint, requireExact = false) {
     contextUsed: 0, // 当前上下文占用（真实 usage.input_tokens，已含缓存）
     contextWindow: 0,
     contextPct: null,
+    contextUsage: null,
+    subscriptionQuota: null,
     hasTurn: false,
     turnId: null,
     turnStatus: null,
@@ -549,6 +563,9 @@ function readMetrics(hint, requireExact = false) {
   out.contextUsed = s.lastIn;
   out.contextWindow = s.lastWindow;
   out.contextPct = out.contextWindow > 0 && s.lastIn > 0 ? (s.lastIn / out.contextWindow) * 100 : null;
+  if (s.contextUsage.latest?.input === s.lastIn) out.contextUsage = s.contextUsage.latest;
+  out.subscriptionQuota = resolveSubscriptionQuota(s.subscription, thread, () =>
+    new DatabaseSync(path.join(os.homedir(), ".cc-switch", "cc-switch.db"), { readOnly: true }));
 
   /* --- 本问（最近一轮） ---
      轮次边界认 rollout 的 task_started / task_complete；耗时优先 thread_turns.duration_ms

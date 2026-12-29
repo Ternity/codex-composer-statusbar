@@ -1,0 +1,27 @@
+name: Publish v2.1.0
+on:
+  push:
+    tags: ['v2.1.0']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Publish verified tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create v2.1.0 --verify-tag --title 'v2.1.0 · 侧栏用量与订阅额度' --notes-file - <<'NOTES'
+          ## 新功能
+          - 侧栏常驻会话用量卡片，支持整体折叠、展开各项详情，保留输入框底栏。
+          - 官方订阅可切换 5 小时和每周剩余额度。自动模式优先展示有效的 5 小时窗口。
+          - 兼容 CC Switch 聚合模式。通过本机只读代理记录核对当前请求，官方渠道有额度数据时显示额度，第三方或无法确认时显示预估费用和计价设置。
+          - 上下文详情增加模型文本、工具调用和返回的估算占比。
+
+          ## 升级和验证
+          下载下方 Source code (zip)，解压到长期保留的目录，使用 PowerShell 7 运行 `pwsh -NoProfile -File .\install.ps1`，再从状态栏快捷方式启动。使用 Git 的用户可在原目录更新 main 后重新启动状态栏。
+          已在 Windows Codex Desktop 验证侧栏、窄窗、额度切换、计价和原生上下文圆环间距。切换聚合渠道后请以新请求返回的用量为准。上下文分类和费用为估算值。
+          NOTES

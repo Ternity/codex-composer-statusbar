@@ -112,7 +112,7 @@
 (function () {
   "use strict";
 
-  var VERSION = 38;
+  var VERSION = 44;
   var PRICING = globalThis.CXSBPricing;
   if (!PRICING) throw new Error("pricing-core.cjs was not loaded before overlay-codex.js");
   if (window.__codexSB && window.__codexSB.version === VERSION) return;
@@ -126,6 +126,21 @@
   var TIP_ID = "cxsb-tip";
   var TIP_TITLE = "会话统计";
   var STYLE_ID = "cxsb-style";
+  var SIDEBAR_ID = "cxsb-sidebar-preview";
+  var SIDEBAR_PANEL_ID = "cxsb-sidebar-panel";
+  var SIDEBAR_COLLAPSED_KEY = "cxsb:sidebar-collapsed";
+  var QUOTA_WINDOW_KEY = "cxsb:quota-window:v1";
+  var sidebarCard = null;
+  var sidebarSection = '';
+  var sidebarData = null;
+  var sidebarPricingButton = null;
+  var sidebarCollapsed = false;
+  var quotaWindowMode = 'auto';
+  try {
+    var storedQuotaWindow = localStorage.getItem(QUOTA_WINDOW_KEY);
+    if (storedQuotaWindow === '5h' || storedQuotaWindow === 'week' || storedQuotaWindow === 'auto') quotaWindowMode = storedQuotaWindow;
+  } catch (e) {}
+  try { sidebarCollapsed = localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === '1'; } catch (e) {}
   var VISIBILITY_KEY = "cxsb:user-hidden";
   var DIAGNOSTIC_KEY = "cxsb:diagnostic-log";
   var diagnosticDefault = false;
@@ -164,6 +179,32 @@
   function installStyle() {
     var st = document.getElementById(STYLE_ID);
     var css = [
+      "#cxsb-sidebar-preview{box-sizing:border-box;display:block;min-width:0;margin:5px 0;padding:10px;border:1px solid color-mix(in srgb,currentColor 13%,transparent);border-radius:10px;background:color-mix(in srgb,currentColor 3%,transparent);color:inherit;font:12px/1.35 system-ui;container-type:inline-size}",
+      "#cxsb-sidebar-preview h2{margin:0;font-size:12px;font-weight:650;letter-spacing:.015em}",
+      "#cxsb-sidebar-preview .cxsb-side-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}",
+      "#cxsb-sidebar-preview button{box-sizing:border-box;display:block;min-width:0;width:100%;appearance:none;border:1px solid transparent;border-radius:6px;padding:5px 7px;color:inherit;background:color-mix(in srgb,currentColor 5%,transparent);font:inherit;text-align:left;cursor:pointer}",
+      "#cxsb-sidebar-preview button:hover,#cxsb-sidebar-preview button[aria-expanded=true]{background:color-mix(in srgb,currentColor 10%,transparent);border-color:color-mix(in srgb,currentColor 20%,transparent)}",
+      "#cxsb-sidebar-preview button:focus-visible{outline:2px solid currentColor;outline-offset:-2px}",
+      "#cxsb-sidebar-preview .cxsb-side-toggle{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:2px 4px;min-height:24px;background:transparent;font-weight:inherit}",
+      "#cxsb-sidebar-preview .cxsb-side-toggle[aria-expanded=true]{background:transparent;border-color:transparent}",
+      "#cxsb-sidebar-preview .cxsb-side-toggle:hover{background:color-mix(in srgb,currentColor 8%,transparent)}",
+      "#cxsb-sidebar-content{margin-top:7px}#cxsb-sidebar-content[hidden]{display:none}",
+      "#cxsb-sidebar-preview .cxsb-side-label{display:flex;align-items:center;justify-content:space-between;gap:4px;color:color-mix(in srgb,currentColor 72%,transparent);font-size:11px}",
+      "#cxsb-sidebar-preview .cxsb-side-chevron{flex:0 0 5px;width:5px;height:5px;margin-right:2px;border-right:1px solid;border-bottom:1px solid;transform:rotate(45deg)}",
+      "#cxsb-sidebar-preview button[aria-expanded=true] .cxsb-side-chevron{transform:rotate(225deg)}",
+      "#cxsb-sidebar-preview .cxsb-side-value{display:block;overflow-wrap:anywhere;font-size:14px;font-variant-numeric:tabular-nums;font-weight:650}",
+      "#cxsb-sidebar-preview .cxsb-side-context{display:grid;grid-template-columns:auto minmax(10px,1fr) auto;gap:6px;align-items:center;margin-top:5px}",
+      "#cxsb-sidebar-preview .cxsb-side-context .cxsb-side-value{font-size:12px;text-align:right}#cxsb-sidebar-preview .cxsb-side-context .cxsb-side-label{white-space:nowrap}",
+      "#cxsb-sidebar-preview .cxsb-side-meter{display:block;height:3px;border-radius:3px;background:color-mix(in srgb,currentColor 15%,transparent);overflow:hidden}",
+      "#cxsb-sidebar-preview .cxsb-side-meter i{display:block;height:100%;border-radius:inherit;background:#599d80}",
+      "#cxsb-sidebar-preview .cxsb-side-meter i[data-level=warning]{background:#d59a3e}#cxsb-sidebar-preview .cxsb-side-meter i[data-level=critical]{background:#d36b70}",
+      "#cxsb-sidebar-panel:not([hidden]){display:block;margin:8px 0 0;padding:8px 2px 1px;border-top:1px solid color-mix(in srgb,currentColor 13%,transparent)}",
+      "#cxsb-sidebar-panel[hidden]{display:none}#cxsb-sidebar-panel dl{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:5px 8px;margin:0}",
+      "#cxsb-sidebar-panel dt{font-size:11px;opacity:.75}#cxsb-sidebar-panel dd{margin:0;text-align:right;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}",
+      "#cxsb-sidebar-panel [data-cxsb-open-prices]{width:auto;margin:8px 0 0 auto}",
+      "#cxsb-sidebar-panel .cxsb-quota-controls{display:flex;gap:6px;justify-content:flex-end;margin-top:8px}",
+      "#cxsb-sidebar-panel .cxsb-quota-controls button{width:auto;padding:4px 7px;font-size:11px}",
+      "@container (width < 155px){#cxsb-sidebar-preview .cxsb-side-grid{grid-template-columns:1fr}#cxsb-sidebar-preview .cxsb-side-grid button{display:grid;grid-template-columns:1fr auto;align-items:center;gap:5px}#cxsb-sidebar-preview .cxsb-side-value{font-size:12px}}",
       "#" + BAR_ID + "{",
       // right/bottom 由 layout() 按输入框卡片实时写入，这里是还没探测到时的兜底值
       "  position:fixed; right:5px; bottom:8px; z-index:2147483647;",
@@ -252,6 +293,9 @@
       "#" + TIP_ID + " .cxsb-price-mode-row{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px}",
       "#" + TIP_ID + " select[data-price-mode]{width:auto;max-width:178px;margin-top:0;padding:3px 6px}",
       "#" + TIP_ID + " .cxsb-price-section{margin-top:8px;padding-top:7px;border-top:1px solid var(--zcsb-tip-line)}",
+      "#" + TIP_ID + " .cxsb-quota-controls{display:flex;gap:6px;margin:8px 0 0}",
+      "#" + TIP_ID + " .cxsb-quota-controls button{width:auto;padding:4px 7px;font:inherit;color:inherit;background:transparent;border:1px solid var(--zcsb-tip-line);border-radius:6px;cursor:pointer}",
+      "#" + TIP_ID + " .cxsb-quota-controls button:hover{background:rgba(130,130,145,.12)}",
       "#" + TIP_ID + " .cxsb-price-section-title{font-weight:600;margin-bottom:2px}",
       "#" + TIP_ID + " .cxsb-price-msg{font-size:11px;color:#a8aab7;margin-top:6px;line-height:1.45}",
       "#" + TIP_ID + " .zcsb-tip-g{display:grid; grid-template-columns:max-content minmax(0,1fr); column-gap:12px; row-gap:4px; align-items:baseline;}",
@@ -769,6 +813,164 @@
     try { return JSON.parse(localStorage.getItem(PRICE_KEY) || '{}')[model] || {}; } catch (e) { return {}; }
   }
 
+  function refreshSidebar() {
+    var anchor = document.querySelector('[data-sidebar-nav-list] [data-sidebar-destination="builtin:skills"]');
+    if (!anchor || !anchor.getClientRects().length || getComputedStyle(anchor).visibility === 'hidden') {
+      sidebarCard?.remove();
+      return;
+    }
+    if (!sidebarCard) {
+      sidebarCard = document.createElement('section');
+      sidebarCard.id = SIDEBAR_ID;
+      sidebarCard.setAttribute('aria-labelledby', 'cxsb-sidebar-title');
+      function tile(section, label) {
+        var context = section === 'context';
+        return '<button type="button" data-cxsb-side="' + section + '" aria-controls="' + SIDEBAR_PANEL_ID + '" aria-expanded="false"' +
+          (context ? ' class="cxsb-side-context"' : '') + '><span class="cxsb-side-label"><span>' + label + '</span>' +
+          '<i aria-hidden="true" class="cxsb-side-chevron"></i></span>' +
+          (context ? '<span class="cxsb-side-meter" aria-hidden="true"><i></i></span>' : '') +
+          '<span class="cxsb-side-value">—</span></button>';
+      }
+      sidebarCard.innerHTML = '<h2><button type="button" id="cxsb-sidebar-title" class="cxsb-side-toggle" aria-controls="cxsb-sidebar-content"><span>会话用量</span>' +
+        '<i aria-hidden="true" class="cxsb-side-chevron"></i></button></h2><div id="cxsb-sidebar-content"><div class="cxsb-side-grid">' +
+        tile('usage', '累计 Token') + tile('speed', '输出速度') + tile('cache', '缓存命中') + tile('cost', '预估费用') +
+        '</div>' + tile('context', '上下文') + '<div id="' + SIDEBAR_PANEL_ID + '" hidden></div></div>';
+      var header = sidebarCard.querySelector('.cxsb-side-toggle');
+      var content = sidebarCard.querySelector('#cxsb-sidebar-content');
+      function syncCollapse() {
+        header.setAttribute('aria-expanded', String(!sidebarCollapsed));
+        content.hidden = sidebarCollapsed;
+      }
+      syncCollapse();
+      header.addEventListener('click', function () {
+        sidebarCollapsed = !sidebarCollapsed;
+        syncCollapse();
+        try { localStorage.setItem(SIDEBAR_COLLAPSED_KEY, sidebarCollapsed ? '1' : '0'); } catch (e) {}
+      });
+      sidebarCard.addEventListener('click', function (event) {
+        var quotaToggle = event.target.closest('[data-quota-window-toggle]');
+        if (quotaToggle && sidebarData?.quota) {
+          setQuotaWindow(sidebarData.quota.selected.minutes === 300 ? 'week' : '5h');
+          return;
+        }
+        var quotaAuto = event.target.closest('[data-quota-window-auto]');
+        if (quotaAuto) {
+          setQuotaWindow('auto');
+          return;
+        }
+        var prices = event.target.closest('[data-cxsb-open-prices]');
+        if (prices) {
+          sidebarPricingButton = prices;
+          panelKind = 'pricing';
+          tipOn = true;
+          showTip();
+          return;
+        }
+        var section = event.target.closest('[data-cxsb-side]')?.dataset.cxsbSide;
+        if (!section) return;
+        sidebarSection = sidebarSection === section ? '' : section;
+        updateSidebar();
+      });
+    }
+    if (anchor.nextElementSibling !== sidebarCard) anchor.after(sidebarCard);
+    updateSidebar();
+  }
+
+  function currentSidebarData() {
+    var selected = selectedLocalThread();
+    return !staleNow() && selected && !selected.pending && selected.id === sidebarData?.id ? sidebarData : null;
+  }
+
+  function updateSidebar() {
+    var data = currentSidebarData();
+    sidebarCard.querySelectorAll('[data-cxsb-side]').forEach(function (button) {
+      var section = button.dataset.cxsbSide;
+      button.setAttribute('aria-expanded', String(section === sidebarSection));
+      var value = data?.summary[section] ?? '—';
+      var display = button.querySelector('.cxsb-side-value');
+      if (display.textContent !== value) display.textContent = value;
+      if (section === 'cost') {
+        var label = button.querySelector('.cxsb-side-label span');
+        var text = data?.quota ? '订阅额度' : '预估费用';
+        if (label.textContent !== text) label.textContent = text;
+      }
+    });
+    var meter = sidebarCard.querySelector('.cxsb-side-meter i');
+    var percent = Math.max(0, Math.min(100, data?.used ?? 0));
+    meter.style.width = percent + '%';
+    meter.dataset.level = percent > 85 ? 'critical' : percent > 70 ? 'warning' : 'good';
+    var panel = sidebarCard.querySelector('#' + SIDEBAR_PANEL_ID);
+    panel.hidden = !sidebarSection;
+    var details = data?.details[sidebarSection];
+    var markup = details
+      ? '<dl>' + details.map(function (row) { return '<dt>' + esc(row[0]) + '</dt><dd>' + esc(row[1]) + '</dd>'; }).join('') + '</dl>'
+      : '等待当前会话的用量数据';
+    if (sidebarSection === 'cost' && data && data.quota) markup += quotaControlsMarkup(data.quota);
+    if (sidebarSection === 'cost' && data && !data.quota) markup += '<button type="button" data-cxsb-open-prices>计价设置</button>';
+    if (sidebarSection && panel._cxsbMarkup !== markup) {
+      panel.innerHTML = markup;
+      panel._cxsbMarkup = markup;
+    }
+  }
+
+  function quotaWindowLabel(minutes) {
+    return minutes === 300 ? '5 小时' : minutes === 10080 ? '每周' : minutes + ' 分钟';
+  }
+  function quotaWindowShort(minutes) {
+    return minutes === 300 ? '5h' : minutes === 10080 ? '周' : minutes + 'm';
+  }
+  function quotaWindowText(window) {
+    if (!window) return '—';
+    var expired = window.resetsAt && window.resetsAt <= Date.now();
+    return expired ? '待更新' : Number(window.remaining.toFixed(1)) + '%';
+  }
+  function quotaWindowRows(window) {
+    if (!window) return [];
+    var label = quotaWindowLabel(window.minutes);
+    var rows = [[label + '剩余', quotaWindowText(window)]];
+    if (window.resetsAt) rows.push([label + '重置', new Date(window.resetsAt).toLocaleString('zh-CN', {
+      month:'numeric', day:'numeric', hour:'2-digit', minute:'2-digit'
+    })]);
+    return rows;
+  }
+  function quotaDisplay(quota) {
+    if (!quota?.windows.length) return null;
+    var windows = quota.windows.slice().sort(function (a, b) { return a.minutes - b.minutes; });
+    var fiveHour = windows.find(function (window) { return window.minutes === 300; });
+    var weekly = windows.find(function (window) { return window.minutes === 10080; });
+    var selected = quotaWindowMode === 'week' ? (weekly || fiveHour)
+      : quotaWindowMode === '5h' ? (fiveHour || weekly)
+      : (fiveHour && (!fiveHour.resetsAt || fiveHour.resetsAt > Date.now()) ? fiveHour
+        : weekly && (!weekly.resetsAt || weekly.resetsAt > Date.now()) ? weekly : fiveHour || weekly);
+    var other = selected === fiveHour ? weekly : fiveHour;
+    var rows = quotaWindowRows(selected).concat(quotaWindowRows(other));
+    if (quota.credits != null) rows.push(['Credits', quota.credits]);
+    rows.push(['记录时间', new Date(quota.observedAt).toLocaleString('zh-CN', {
+      month:'numeric', day:'numeric', hour:'2-digit', minute:'2-digit'
+    })]);
+    return {
+      summary: quotaWindowShort(selected.minutes) + ' ' + quotaWindowText(selected),
+      selected: selected,
+      other: other,
+      rows: rows,
+      mode: quotaWindowMode,
+      nextLabel: other ? '切换到' + quotaWindowLabel(other.minutes) : '',
+    };
+  }
+  function quotaControlsMarkup(quota) {
+    if (!quota || !quota.other) return '';
+    var modeText = quotaWindowMode === 'auto' ? '自动' : quotaWindowMode === '5h' ? '固定 5 小时' : '固定每周';
+    return '<div class="cxsb-quota-controls"><button type="button" data-quota-window-toggle>' + esc(quota.nextLabel) + '</button>' +
+      '<button type="button" data-quota-window-auto' + (quotaWindowMode === 'auto' ? ' disabled' : '') + '>自动（优先 5 小时）</button>' +
+      '<span class="cxsb-price-msg">当前：' + esc(modeText) + '</span></div>';
+  }
+  function setQuotaWindow(mode) {
+    if (mode !== 'auto' && mode !== '5h' && mode !== 'week') return;
+    quotaWindowMode = mode;
+    try { localStorage.setItem(QUOTA_WINDOW_KEY, mode); } catch (e) {}
+    if (last) render(last);
+  }
+
   /* ---------- 渲染 ---------- */
   function render(m) {
     var el = document.getElementById(BAR_ID);
@@ -781,6 +983,8 @@
     el.classList.toggle("zcsb-idle", idle);
 
     if (idle) {
+      sidebarData = null;
+      refreshSidebar();
       el.innerHTML = '<button type="button" class="cxsb-waiting" data-panel="speed">' + ICO_GAUGE + '<span class="zcsb-mut">等待 Codex 会话…</span></button>';
       layout(el);
       if (tipOn && !el.classList.contains('zcsb-hidden')) {
@@ -800,7 +1004,8 @@
       return element.getClientRects().length > 0 && getComputedStyle(element).visibility !== 'hidden';
     });
     var currentModel = modelElement && modelElement.getAttribute('data-model-selection-label') || m.model || 'unknown';
-    var costInfo = PRICING.sessionCostBreakdown(m, readPrices);
+    var quota = quotaDisplay(m.subscriptionQuota);
+    var costInfo = quota ? null : PRICING.sessionCostBreakdown(m, readPrices);
     var cost = costInfo ? costInfo.total : null;
     var speedIcon = '<span class="cxsb-icon"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8.5" r="5.5"/><path d="M8 8.5l2.4-2.4M6.4 1.5h3.2"/></svg></span>';
     var cacheIcon = '<span class="cxsb-icon zcsb-cache-icon"><svg viewBox="0 0 16 16" aria-hidden="true"><ellipse cx="8" cy="4" rx="5" ry="2"/><path d="M3 4v7c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 7.5c0 1.1 2.2 2 5 2s5-.9 5-2"/></svg></span>';
@@ -819,7 +1024,8 @@
     }
 
     var markup =
-      '<span class="zcsb-seg" data-panel="pricing" aria-label="费用与计价"><span class="cxsb-icon">¥</span><span class="zcsb-value">' + (cost == null ? '--' : cost.toFixed(2)) + '</span></span>' +
+      '<span class="zcsb-seg" data-panel="pricing" aria-label="' + (quota ? '订阅额度' : '费用与计价') + '"><span class="cxsb-icon">' +
+      (quota ? '额度' : '¥') + '</span><span class="zcsb-value">' + (quota ? esc(quota.summary) : cost == null ? '--' : cost.toFixed(2)) + '</span></span>' +
       '<span class="zcsb-seg" data-panel="speed" aria-label="会话统计">' + speedIcon + '<span class="zcsb-rounds">' + fmtInt(m.turns) + '轮 ' + fmtInt(m.steps) + '步</span>' +
       '<span class="zcsb-dot" aria-hidden="true">·</span><span class="zcsb-value"><span class="zcsb-num">' + (m.lastOutputTps > 0 ? fmtInt(m.lastOutputTps) : '--') + '</span> tok/s</span></span>' +
       '<span class="zcsb-seg" data-panel="context" aria-label="缓存与上下文"><span class="zcsb-part' + cacheClass + '">' + cacheIcon + '<span class="zcsb-control-cache">' + (m.cacheHit == null ? '--' : Math.round(m.cacheHit) + '%') + '</span></span>' +
@@ -843,7 +1049,7 @@
       ["近期平均速度", average == null ? "--" : fmtInt(average) + " tok/s"],
       ["近期峰值速度", peak == null ? "--" : fmtInt(peak) + " tok/s"],
       ["缓存命中", m.cacheHit == null ? "--" : Math.round(m.cacheHit) + "%"],
-      ["预估费用", cost == null ? "单价或用量未完整提供" : "¥" + cost.toFixed(2)],
+      quota ? ["订阅额度", quota.rows[0][0] + ' ' + quota.summary] : ["预估费用", cost == null ? "单价或用量未完整提供" : "¥" + cost.toFixed(2)],
     ];
     if (costInfo && costInfo.timed) rows.push(["峰 / 谷估算", "¥" + costInfo.peak.toFixed(2) + " / ¥" + costInfo.offPeak.toFixed(2)]);
     var timings = [
@@ -854,14 +1060,49 @@
     var cache = m.contextCache;
     var input = m.contextUsed;
     var hasCache = Number.isFinite(cache) && cache >= 0 && cache <= input && input > 0;
+    var attributed = m.contextUsage?.input === input ? m.contextUsage : null;
+    var withinInput = attributed && attributed.model + attributed.tools <= input;
+    function contextEstimate(value) {
+      if (!Number.isFinite(value)) return '—';
+      if (value === 0) return '未观察到';
+      return '≈' + fmtTokens(value) + (withinInput && m.contextWindow > 0
+        ? ' · ' + (100 * value / m.contextWindow).toFixed(1) + '%' : '');
+    }
+    var categoryRows = [
+      ['模型文本（估算）', contextEstimate(attributed?.model)],
+      ['工具调用与返回（估算）', contextEstimate(attributed?.tools)]
+    ];
+    if (withinInput) categoryRows.push(['未归因（估算）', contextEstimate(input - attributed.model - attributed.tools)]);
+    if (attributed && !withinInput) categoryRows.push(['占窗口比例', '估算超出实测输入']);
     var contextRows = [
       ["已用", m.contextPct == null ? "--" : m.contextPct.toFixed(1) + "% · " + fmtTokens(input) + " / " + fmtTokens(m.contextWindow)],
       ["剩余空间", m.contextPct == null ? "--" : fmtTokens(Math.max(0, m.contextWindow - input))],
       ["缓存复用", hasCache ? fmtTokens(cache) + " · " + (100 * cache / input).toFixed(1) + "%" : "--"],
       ["最近请求未缓存", hasCache ? fmtTokens(input - cache) + " · " + (100 * (input-cache) / input).toFixed(1) + "%" : "--"],
-      ["消息 / 提示 / 工具等", "未记录分类"],
-    ];
-    lastTip = { rows: panelKind === 'context' ? contextRows : rows, timings: panelKind === 'context' ? [] : timings, model: currentModel, context: m.contextPct, trend: m.trend || [] };
+    ].concat(categoryRows);
+    sidebarData = {
+      id: String(m.sessionId).toLowerCase(),
+      rows: rows,
+      used: used,
+      quota: quota,
+      summary: {
+        usage: Number.isFinite(m.totalTokens) ? fmtTotalTokens(m.totalTokens) : '—',
+        speed: m.lastOutputTps > 0 ? fmtInt(m.lastOutputTps) + ' tok/s' : '—',
+        cache: m.cacheHit == null ? '—' : Math.round(m.cacheHit) + '%',
+        cost: quota ? quota.rows[0].join(' ') : cost == null ? '—' : '¥' + cost.toFixed(2),
+        context: ctx === '--' ? '—' : ctx
+      },
+      details: {
+        usage: [rows[0], rows[1], ['输入 Token', fmtTotalTokens(m.inputTokens)], ['输出 Token', fmtTotalTokens(m.outputTokens)]],
+        speed: [rows[3], rows[4], rows[5]].concat(timings),
+        cache: [rows[6], contextRows[2], contextRows[3]],
+        cost: quota ? quota.rows : rows.slice(7),
+        context: contextRows.slice(0, 2).concat(categoryRows)
+      }
+    };
+    refreshSidebar();
+    var samePricingSession = lastTip?.sessionId === m.sessionId;
+    lastTip = { rows: panelKind === 'context' ? contextRows : rows, timings: panelKind === 'context' ? [] : timings, model: currentModel, context: m.contextPct, trend: m.trend || [], quota:quota, sessionId:m.sessionId };
     lastTip.availableModels = Array.isArray(m.availableModels) ? m.availableModels : [];
     var historicalModels = (m.pricingUsage || []).map(function (group) { return group.model; }).concat(m.model);
     lastTip.availableModels = lastTip.availableModels.concat(historicalModels.filter(function (id, index) {
@@ -870,7 +1111,7 @@
     if (tipOn) {
       var tip = document.getElementById(TIP_ID);
       // Keep unsaved edits when new metrics arrive.
-      if (panelKind === 'pricing' && tip && tip.style.display === 'block' && tip.querySelector('[data-price-model]')) {
+      if (panelKind === 'pricing' && !quota && samePricingSession && tip && tip.style.display === 'block' && tip.querySelector('[data-price-model]')) {
         positionTip(tip);
       } else {
         showTip();
@@ -892,6 +1133,15 @@
     if (!el) return;
     var r = el.getBoundingClientRect();
     var vw = window.innerWidth || 0;
+    if (panelKind === 'pricing' && sidebarPricingButton?.isConnected && sidebarPricingButton.getClientRects().length) {
+      var anchor = sidebarPricingButton.getBoundingClientRect();
+      var side = sidebarCard.getBoundingClientRect().right;
+      t.style.left = '0px';
+      t.style.maxHeight = Math.max(0, window.innerHeight - 16) + 'px';
+      t.style.left = Math.max(4, Math.min(side + 8, vw - t.offsetWidth - 6)) + 'px';
+      t.style.top = Math.max(4, Math.min(anchor.top, window.innerHeight - t.offsetHeight - 6)) + 'px';
+      return;
+    }
     // 先归零再量宽：上一次定位可能把卡片右缘顶到视口外，量出来的宽度会失真
     t.style.left = "0px";
     t.style.maxHeight = Math.max(0, Math.floor(r.top - 14)) + "px";
@@ -906,7 +1156,9 @@
     var t = tipEl();
     if (!t || !lastTip) return;
     if (panelKind === 'pricing') {
-      t.innerHTML = pricingPanelMarkup();
+      t.innerHTML = lastTip.quota
+        ? '<div class="zcsb-tip-h">Codex 订阅额度</div>' + grid(lastTip.quota.rows, '') + quotaControlsMarkup(lastTip.quota)
+        : pricingPanelMarkup();
       t.style.display = "block";
       positionTip(t);
       return;
@@ -1057,6 +1309,7 @@
     var t = document.getElementById(TIP_ID);
     if (t) t.style.display = "none";
     pricingModel = null;
+    sidebarPricingButton = null;
   }
   function tipEl() {
     var t = document.getElementById(TIP_ID);
@@ -1092,6 +1345,16 @@
         showTip();
       });
       t.addEventListener('click', function (event) {
+        var quotaToggle = event.target.closest('[data-quota-window-toggle]');
+        if (quotaToggle && lastTip?.quota) {
+          setQuotaWindow(lastTip.quota.selected.minutes === 300 ? 'week' : '5h');
+          return;
+        }
+        var quotaAuto = event.target.closest('[data-quota-window-auto]');
+        if (quotaAuto) {
+          setQuotaWindow('auto');
+          return;
+        }
         if (!event.target.closest('[data-save-prices]')) return;
         var picker = t.querySelector('[data-price-model]');
         var model = picker && picker.value;
@@ -1134,7 +1397,8 @@
       event.preventDefault(); event.stopPropagation();
       var nextPanel = event.target.closest(':is(.zcsb-seg,.cxsb-waiting)[data-panel]')?.dataset.panel;
       if (!nextPanel) { if (tipOn) { tipOn = false; hideTip(); } return; }
-      tipOn = !tipOn || nextPanel !== panelKind;
+      tipOn = !tipOn || nextPanel !== panelKind || !!sidebarPricingButton;
+      sidebarPricingButton = null;
       panelKind = nextPanel;
       chartRound = null;
       if (tipOn) render(last); else hideTip();
@@ -1275,6 +1539,7 @@
   // 兜底心跳：没有交互、也没有推送时的最后一道保险（v11 是 3000ms，太钝）
   var beat = setInterval(function () {
     syncTheme();
+    refreshSidebar();
     var el = document.getElementById(BAR_ID);
     if (!el) { ensure(); return; }
     // 过期判据放在这里，而不是只放在看门狗那一个定时器里 ——
@@ -1307,6 +1572,9 @@
   } catch (e) { /* ignore */ }
   window.__codexSB = {
     version: VERSION,
+    sidebarSnapshot: function () {
+      return currentSidebarData()?.rows ?? [];
+    },
     selectedThread: function () {
       var selection = selectedLocalThread();
       return selection && !selection.pending ? selection.id : null;
@@ -1384,6 +1652,7 @@
       if (el && el.parentNode) el.parentNode.removeChild(el);
       var tp = document.getElementById(TIP_ID);
       if (tp && tp.parentNode) tp.parentNode.removeChild(tp);
+      sidebarCard?.remove();
       releaseRoom();          // 把输入框的内边距还原，别留下我们改过的痕迹
       var st = document.getElementById(STYLE_ID);
       if (st && st.parentNode) st.parentNode.removeChild(st);

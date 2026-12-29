@@ -155,9 +155,85 @@ try {
   assert.notEqual(data.first, data.last);
   assert.match(data.speed, /模型用时[\s\S]*工具用时[\s\S]*首 Token 延迟/);
   assert.match(data.context, /上下文窗口[\s\S]*缓存复用[\s\S]*最近请求未缓存/);
+  assert.match(data.context, /模型文本（估算）[\s\S]*工具调用与返回（估算）/);
   assert(data.noChart);
   assert(data.modelMatches, 'Model label must come from the active composer');
   console.log('PASS: hover selects different rounds; speed and context open independently');
+  const billing = await call('Runtime.evaluate', {
+    expression:`(() => {
+      const original = JSON.parse(localStorage.getItem('cxsb:last'));
+      const originalQuotaWindow = localStorage.getItem('cxsb:quota-window:v1');
+      const overlay = window.__codexSB;
+      const tile = () => document.querySelector('#cxsb-sidebar-preview [data-cxsb-side=cost]');
+      const bar = () => document.querySelector('#cxsb-bar [data-panel=pricing]');
+      const tip = () => document.getElementById('cxsb-tip');
+      const panel = () => document.getElementById('cxsb-sidebar-panel');
+      const initiallyExpanded = tile()?.getAttribute('aria-expanded') === 'true';
+      if (!tile()) return {noSidebar:true};
+      try {
+        if (!initiallyExpanded) tile().click();
+        overlay.update({...original, subscriptionQuota:null});
+        document.body.click();
+        bar().click();
+        const thirdParty = bar().getAttribute('aria-label') === '费用与计价' && !!tip().querySelector('[data-price-model]');
+        const sidePrices = panel().querySelector('[data-cxsb-open-prices]');
+        sidePrices?.click();
+        const sideSettings = !!sidePrices && tip().style.display === 'block' && !!tip().querySelector('[data-price-model]');
+        const now = Date.now();
+        overlay.update({...original, subscriptionQuota:{observedAt:now - 60000, credits:'120', windows:[
+          {minutes:300,remaining:65,resetsAt:now+3600000},
+          {minutes:10080,remaining:82,resetsAt:now+86400000}
+        ]}});
+        const native = bar().getAttribute('aria-label') === '订阅额度' && /Codex 订阅额度/.test(tip().innerText) &&
+          !tip().querySelector('[data-price-model]') && /5 小时剩余[\\s\\S]*65%[\\s\\S]*每周剩余[\\s\\S]*82%/.test(tip().innerText);
+        tip().querySelector('[data-quota-window-toggle]')?.click();
+        const quotaSwitched = bar().innerText.includes('周 82%') && localStorage.getItem('cxsb:quota-window:v1') === 'week';
+        tip().querySelector('[data-quota-window-auto]')?.click();
+        const quotaAuto = bar().innerText.includes('5h 65%') && localStorage.getItem('cxsb:quota-window:v1') === 'auto';
+        const sideQuota = /订阅额度/.test(tile().innerText) && /每周重置/.test(panel().innerText) && !panel().querySelector('[data-cxsb-open-prices]');
+        let clip;
+        if (${process.argv.includes('--quota-screenshot')}) {
+          const copy = tip().cloneNode(true);
+          copy.dataset.cxsbQuotaDemo = '';
+          copy.style.left = '12px';
+          copy.style.top = '12px';
+          copy.style.maxHeight = 'none';
+          const values = ['65%', '12/11 19:05', '82%', '12/16 09:30', '120', '12/11 18:05'];
+          copy.querySelectorAll('.zcsb-tip-v').forEach((element,index) => {
+            element.textContent = values[index]; element.title = values[index];
+          });
+          document.body.append(copy);
+          const rect = copy.getBoundingClientRect();
+          clip = {x:rect.left,y:rect.top,width:rect.width,height:rect.height,scale:1};
+        }
+        overlay.update({...original, subscriptionQuota:{observedAt:now-7200000,credits:null,windows:[
+          {minutes:300,remaining:65,resetsAt:now-1}
+        ]}});
+        const expired = /待更新/.test(bar().innerText) && !/65%/.test(tip().innerText);
+        return {thirdParty,sideSettings,native,quotaSwitched,quotaAuto,sideQuota,expired,clip};
+      } finally {
+        overlay.update(original);
+        if (originalQuotaWindow === null) localStorage.removeItem('cxsb:quota-window:v1');
+        else localStorage.setItem('cxsb:quota-window:v1', originalQuotaWindow);
+        if (!initiallyExpanded) tile().click();
+        document.body.click();
+      }
+    })()`,
+    returnByValue:true
+  });
+  const billingResult = billing.result.value;
+  if (!billingResult?.noSidebar) {
+    try {
+      assert(billingResult?.thirdParty && billingResult.sideSettings && billingResult.native && billingResult.quotaSwitched && billingResult.quotaAuto && billingResult.sideQuota && billingResult.expired, JSON.stringify(billingResult));
+      if (billingResult.clip) {
+        const screenshot = await call('Page.captureScreenshot', {format:'png',clip:billingResult.clip});
+        await writeFile(new URL('./docs/images/subscription-quota.png', import.meta.url), Buffer.from(screenshot.data,'base64'));
+      }
+    } finally {
+      await evaluate(() => document.querySelector('[data-cxsb-quota-demo]')?.remove());
+    }
+    console.log('PASS: quota, stale reset and third-party pricing work in the sidebar and bottom bar');
+  }
   const groups = await evaluate(() => {
     document.body.click();
     const bar = document.querySelector('#cxsb-bar');
@@ -236,7 +312,7 @@ try {
     assert.match(narrow.metrics[0], /\d+轮\s*\d+步/);
     assert.match(narrow.metrics[1], /(?:\d+|--) tok\/s/);
     assert.match(narrow.metrics[2], /^(?:\d+%|--)$/);
-    assert.match(narrow.metrics[3], /^(?:\d+\.\d{2}|--)$/);
+    assert.match(narrow.metrics[3], /^(?:\d+\.\d{2}|(?:5h |周 )?\d+(?:\.\d)?%|待更新|--)$/);
     assert.match(narrow.metrics[4], /^(?:\d+%|--)$/);
     assert(narrow.cacheIconVisible, 'The cache icon must remain visible to the left of the cache hit rate');
     console.log('PASS: compact bar retains cost, round/step counts, speed, cache hit rate, and context without covering the native ring');
@@ -264,7 +340,7 @@ try {
     assert(snapshots.slice(-3).includes(metrics.totalTokens), 'Live metric must match a recent native checkpoint');
     console.log('PASS: live cumulative Token matches a Codex checkpoint for the selected conversation');
   }
-  if (process.argv.includes('--screenshots') || process.argv.includes('--composer-screenshot')) {
+  if (process.argv.includes('--screenshots') || process.argv.includes('--composer-screenshot') || process.argv.includes('--context-screenshot')) {
     await highlight(1);
     const composer = await evaluate(() => {
       const bar = document.querySelector('#cxsb-bar'), r = bar.getBoundingClientRect();
@@ -296,7 +372,7 @@ try {
       }
     });
     await highlight(-1);
-    for (const kind of process.argv.includes('--screenshots') ? ['speed', 'context', 'pricing'] : []) {
+    for (const kind of process.argv.includes('--screenshots') ? ['speed', 'context', 'pricing'] : process.argv.includes('--context-screenshot') ? ['context'] : []) {
       const result = await call('Runtime.evaluate', {
         expression:`(() => {
           document.body.click();
@@ -309,7 +385,7 @@ try {
           if (${kind !== 'pricing'}) copy.querySelector('.cxsb-sub').textContent = '当前模型 · gpt-demo';
           const sample = ${JSON.stringify(kind)} !== 'context'
             ? ['8 / 183','9.90M','18.1% · 158k / 872k','156 tok/s','142 tok/s','190 tok/s','89%','¥3.64','12 分 35 秒','20 分 43 秒','2.6s']
-            : ['18.1% · 158k / 872k','714k','157k · 99.3%','1.1k · 0.7%','未记录分类'];
+            : ['18.1% · 158k / 872k','714k','157k · 99.3%','1.1k · 0.7%','≈42k · 4.8%','≈76k · 8.7%','≈40k · 4.6%','—'];
           copy.querySelectorAll('input').forEach(input => { input.value = ''; });
           copy.querySelector('[data-price-model]')?.replaceChildren(new Option('DeepSeek V4.1 Flash（示例）','deepseek-flash'));
           if (${JSON.stringify(kind)} === 'pricing') {
