@@ -282,7 +282,7 @@ function newScanState() {
     activeTurn: null,
     contextCache: null,
     contextUsage: newContextUsage(),
-    subscription: {provider:null, quota:null},
+    subscription: {},
     usageByHour: new Map(),
   };
 }
@@ -301,7 +301,7 @@ function feedLine(s, line) {
   if (!line.startsWith("{")) return;
   const timing = /"(?:task_started|task_complete|turn_context|item_completed|token_usage_record|token_count)"/.test(line);
   const context = /"type"\s*:\s*"(?:response_item|compacted|task_started|turn_aborted|token_usage_record|token_count)"/.test(line);
-  const subscription = /"type"\s*:\s*"(?:session_meta|thread_settings_applied|token_count)"/.test(line);
+  const subscription = /"type"\s*:\s*"(?:session_meta|thread_settings_applied|turn_context|token_count)"/.test(line);
   if (timing || context || subscription) {
     try {
       const entry = JSON.parse(line);

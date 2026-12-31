@@ -163,6 +163,7 @@ try {
     expression:`(() => {
       const original = JSON.parse(localStorage.getItem('cxsb:last'));
       const originalQuotaWindow = localStorage.getItem('cxsb:quota-window:v1');
+      const originalBilling = localStorage.getItem('cxsb:billing-display:v1');
       const overlay = window.__codexSB;
       const tile = () => document.querySelector('#cxsb-sidebar-preview [data-cxsb-side=cost]');
       const bar = () => document.querySelector('#cxsb-bar [data-panel=pricing]');
@@ -170,27 +171,55 @@ try {
       const panel = () => document.getElementById('cxsb-sidebar-panel');
       const initiallyExpanded = tile()?.getAttribute('aria-expanded') === 'true';
       if (!tile()) return {noSidebar:true};
+      function setBilling(value) {
+        const select = tip().querySelector('[data-billing-display]');
+        select.value = value;
+        select.dispatchEvent(new Event('change', {bubbles:true}));
+      }
       try {
         if (!initiallyExpanded) tile().click();
         overlay.update({...original, subscriptionQuota:null});
         document.body.click();
         bar().click();
+        setBilling('auto');
         const thirdParty = bar().getAttribute('aria-label') === '费用与计价' && !!tip().querySelector('[data-price-model]');
         const sidePrices = panel().querySelector('[data-cxsb-open-prices]');
         sidePrices?.click();
         const sideSettings = !!sidePrices && tip().style.display === 'block' && !!tip().querySelector('[data-price-model]');
+        let pricingClip;
+        if (${process.argv.includes('--billing-screenshot')}) {
+          const copy = tip().cloneNode(true);
+          copy.dataset.cxsbBillingDemo = '';
+          copy.style.left = '330px';
+          copy.style.top = '12px';
+          copy.style.maxHeight = 'none';
+          copy.querySelector('[data-price-model]').replaceChildren(new Option('GPT Demo','gpt-demo'));
+          copy.querySelector('[data-price-mode]').value = 'flat';
+          copy.querySelector('[data-base-title]').hidden = true;
+          copy.querySelector('[data-peak-section]').hidden = true;
+          copy.querySelectorAll('input').forEach(input => { input.value = ''; });
+          copy.querySelector('[data-price-note]').textContent = '输入按总输入扣除缓存读取和创建计算。';
+          document.body.append(copy);
+          const rect = copy.getBoundingClientRect();
+          pricingClip = {x:rect.left,y:rect.top,width:rect.width,height:rect.height,scale:1};
+        }
+        setBilling('quota');
+        const quotaPending = /待更新/.test(bar().innerText) && !tip().querySelector('[data-price-model]');
+        setBilling('auto');
+        const returnsToCost = bar().getAttribute('aria-label') === '费用与计价';
         const now = Date.now();
         overlay.update({...original, subscriptionQuota:{observedAt:now - 60000, credits:'120', windows:[
           {minutes:300,remaining:65,resetsAt:now+3600000},
           {minutes:10080,remaining:82,resetsAt:now+86400000}
         ]}});
+        tip().querySelector('[data-quota-window-auto]')?.click();
         const native = bar().getAttribute('aria-label') === '订阅额度' && /Codex 订阅额度/.test(tip().innerText) &&
           !tip().querySelector('[data-price-model]') && /5 小时剩余[\\s\\S]*65%[\\s\\S]*每周剩余[\\s\\S]*82%/.test(tip().innerText);
         tip().querySelector('[data-quota-window-toggle]')?.click();
         const quotaSwitched = bar().innerText.includes('周 82%') && localStorage.getItem('cxsb:quota-window:v1') === 'week';
         tip().querySelector('[data-quota-window-auto]')?.click();
         const quotaAuto = bar().innerText.includes('5h 65%') && localStorage.getItem('cxsb:quota-window:v1') === 'auto';
-        const sideQuota = /订阅额度/.test(tile().innerText) && /每周重置/.test(panel().innerText) && !panel().querySelector('[data-cxsb-open-prices]');
+        const sideQuota = /订阅额度/.test(tile().innerText) && /每周重置/.test(panel().innerText) && panel().querySelector('[data-cxsb-open-prices]')?.textContent === '展示设置';
         let clip;
         if (${process.argv.includes('--quota-screenshot')}) {
           const copy = tip().cloneNode(true);
@@ -210,8 +239,25 @@ try {
           {minutes:300,remaining:65,resetsAt:now-1}
         ]}});
         const expired = /待更新/.test(bar().innerText) && !/65%/.test(tip().innerText);
-        return {thirdParty,sideSettings,native,quotaSwitched,quotaAuto,sideQuota,expired,clip};
+        overlay.update({...original, subscriptionQuota:{observedAt:now, credits:null, windows:[
+          {minutes:300,remaining:65,resetsAt:now+3600000},
+          {minutes:10080,remaining:82,resetsAt:now+86400000}
+        ]}});
+        setBilling('cost');
+        const forcedCost = bar().getAttribute('aria-label') === '费用与计价' &&
+          !!tip().querySelector('[data-price-model]') && /预估费用/.test(tile().innerText);
+        setBilling('auto');
+        const returnsToQuota = bar().getAttribute('aria-label') === '订阅额度';
+        if (originalQuotaWindow === '5h' || originalQuotaWindow === 'week') {
+          const toggle = () => tip().querySelector('[data-quota-window-toggle]')?.click();
+          toggle();
+          if (originalQuotaWindow === '5h') toggle();
+        }
+        return {thirdParty,sideSettings,native,quotaSwitched,quotaAuto,sideQuota,expired,
+          quotaPending,returnsToCost,forcedCost,returnsToQuota,clip,pricingClip};
       } finally {
+        if (tip()?.querySelector('[data-billing-display]')) setBilling(originalBilling || 'auto');
+        if (originalBilling === null) localStorage.removeItem('cxsb:billing-display:v1');
         overlay.update(original);
         if (originalQuotaWindow === null) localStorage.removeItem('cxsb:quota-window:v1');
         else localStorage.setItem('cxsb:quota-window:v1', originalQuotaWindow);
@@ -224,13 +270,18 @@ try {
   const billingResult = billing.result.value;
   if (!billingResult?.noSidebar) {
     try {
-      assert(billingResult?.thirdParty && billingResult.sideSettings && billingResult.native && billingResult.quotaSwitched && billingResult.quotaAuto && billingResult.sideQuota && billingResult.expired, JSON.stringify(billingResult));
+      assert(billingResult?.thirdParty && billingResult.sideSettings && billingResult.native && billingResult.quotaSwitched && billingResult.quotaAuto && billingResult.sideQuota && billingResult.expired &&
+        billingResult.quotaPending && billingResult.returnsToCost && billingResult.forcedCost && billingResult.returnsToQuota, JSON.stringify(billingResult));
+      if (billingResult.pricingClip) {
+        const screenshot = await call('Page.captureScreenshot', {format:'png',clip:billingResult.pricingClip});
+        await writeFile(new URL('./docs/images/pricing.png', import.meta.url), Buffer.from(screenshot.data,'base64'));
+      }
       if (billingResult.clip) {
         const screenshot = await call('Page.captureScreenshot', {format:'png',clip:billingResult.clip});
         await writeFile(new URL('./docs/images/subscription-quota.png', import.meta.url), Buffer.from(screenshot.data,'base64'));
       }
     } finally {
-      await evaluate(() => document.querySelector('[data-cxsb-quota-demo]')?.remove());
+      await evaluate(() => document.querySelectorAll('[data-cxsb-quota-demo], [data-cxsb-billing-demo]').forEach(node => node.remove()));
     }
     console.log('PASS: quota, stale reset and third-party pricing work in the sidebar and bottom bar');
   }

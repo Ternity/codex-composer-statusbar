@@ -9,6 +9,10 @@ const limits = (windows, overrides = {}) => ({
   timestamp:'2026-12-11T05:00:00Z',
   payload:{type:'token_count',rate_limits:{limit_id:'codex', ...windows, ...overrides}}
 });
+const withUsage = entry => ({
+  ...entry,
+  payload:{...entry.payload,info:{last_token_usage:{input_tokens:123, output_tokens:45}}}
+});
 const windows = {
   primary:{window_minutes:300,used_percent:35,resets_at:1796965200},
   secondary:{window_minutes:10080,used_percent:25,resets_at:1797048000000}
@@ -16,17 +20,22 @@ const windows = {
 
 test('ignores unrelated providers, separate buckets and unsupported windows', () => {
   const state = {};
-  for (const row of [provider('gateway'), limits(windows), switchProvider('openai'),
-    limits(windows, {limit_id:'separate-bucket'}), limits({primary:{window_minutes:1,used_percent:1}})]) {
-    observeSubscriptionQuota(state, row);
+  observeSubscriptionQuota(state, provider('gateway'));
+  observeSubscriptionQuota(state, withUsage(limits(windows)));
+  assert.equal(state.quota, null);
+  observeSubscriptionQuota(state, switchProvider('openai'));
+  for (const row of [limits(windows, {limit_id:'separate-bucket'}), limits({primary:{window_minutes:1,used_percent:1}})]) {
+    observeSubscriptionQuota(state, withUsage(row));
     assert.equal(state.quota, null);
   }
-  observeSubscriptionQuota(state, limits(windows, {credits:{balance:'12.5'}}));
+  observeSubscriptionQuota(state, withUsage(limits(windows, {credits:{balance:'12.5'}})));
   assert.deepEqual(state.quota.windows.map(row => row.remaining), [65, 75]);
   assert.deepEqual(state.quota.windows.map(row => row.resetsAt), [1796965200000, 1797048000000]);
   assert.equal(state.quota.credits, '12.5');
   observeSubscriptionQuota(state, switchProvider('gateway'));
   observeSubscriptionQuota(state, limits(windows));
+  assert.equal(state.quota.windows.length, 2);
+  observeSubscriptionQuota(state, withUsage(limits(windows)));
   assert.equal(state.quota, null);
   observeSubscriptionQuota(state, switchProvider('openai'));
   assert.equal(state.quota, null);
@@ -36,24 +45,27 @@ test('custom bucket alone cannot establish a subscription', () => {
   const state = {};
   observeSubscriptionQuota(state, provider('custom'));
   observeSubscriptionQuota(state, limits(windows, {limit_id:null}));
-  assert.equal(state.quota, null);
+  assert.equal(resolveSubscriptionQuota(state, {}, () => {throw Error('unused')}), null);
   observeSubscriptionQuota(state, limits(windows, {plan_type:null}));
-  assert.equal(state.quota, null);
+  assert.equal(resolveSubscriptionQuota(state, {}, () => {throw Error('unused')}), null);
   observeSubscriptionQuota(state, switchProvider('custom'));
   observeSubscriptionQuota(state, limits({}, {limit_id:'other'}));
-  assert.equal(state.quota, null);
+  assert.equal(resolveSubscriptionQuota(state, {}, () => {throw Error('unused')}), null);
   observeSubscriptionQuota(state, switchProvider('gateway'));
-  assert.equal(state.quota, null);
+  assert.equal(resolveSubscriptionQuota(state, {}, () => {throw Error('unused')}), null);
 });
 
 test('aggregate routes require an unambiguous official proxy match for this exact request', () => {
-  const thread = {id:'example', model:'demo'};
+  const thread = {id:'example', model:'preselected-model'};
   const row = limits(windows);
   row.payload.info = {last_token_usage:{input_tokens:123, output_tokens:45}};
-  function check(category, sid='codex_example', offset=0, input=123, duplicate=false) {
+  function check(category, sid='codex_example', offset=0, input=123, duplicate=false, model='demo') {
     const state = {};
     observeSubscriptionQuota(state, provider('custom'));
+    observeSubscriptionQuota(state, {type:'turn_context', payload:{model}});
     observeSubscriptionQuota(state, row);
+    observeSubscriptionQuota(state, switchProvider('openai'));
+    observeSubscriptionQuota(state, {type:'turn_context', payload:{model:'preselected-model'}});
     return resolveSubscriptionQuota(state, thread, () => {
       const db = new DatabaseSync(':memory:');
       db.exec(`CREATE TABLE providers (id, app_type, category);
@@ -72,6 +84,7 @@ test('aggregate routes require an unambiguous official proxy match for this exac
   assert.equal(check('official','example',60), null);
   assert.equal(check('official','example',0,124), null);
   assert.equal(check('official','example',0,123,true), null);
+  assert.equal(check('official','example',0,123,false,'other-model'), null);
   const state = {};
   observeSubscriptionQuota(state, provider('custom'));
   observeSubscriptionQuota(state, row);

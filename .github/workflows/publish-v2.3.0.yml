@@ -1,0 +1,23 @@
+name: Publish v2.3.0
+on:
+  push:
+    tags: ['v2.3.0']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Publish verified tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create v2.3.0 --verify-tag --title 'v2.3.0 · 手动切换额度与预估费用' --notes-file - <<'NOTES'
+          - 「用量展示」可在自动、订阅额度和预估费用间切换，侧栏和输入框底栏共用偏好。
+          - 自动模式按最新一笔已记录用量的实际请求判断。预选模型时保留上一笔请求的展示。
+          - 手动选择额度时，缺少可用快照会显示「待更新」。各模型现有单价继续独立保存。
+
+          Git 用户可更新 main 后重新启动状态栏。也可下载 Source code (zip)，解压到长期保留的位置，用 PowerShell 7 运行 `pwsh -NoProfile -File .\install.ps1`。
+          NOTES

@@ -1,31 +1,36 @@
 export function observeSubscriptionQuota(state, entry) {
   const item = entry.payload;
-  const provider = entry.type === 'session_meta' ? item?.model_provider
-    : item?.type === 'thread_settings_applied' ? item.thread_settings?.model_provider_id : null;
-  if (typeof provider === 'string' && provider !== state.provider) {
-    state.provider = provider;
-    state.lastObserved = null;
-    state.quota = null;
-    state.proxySample = null;
+  if (entry.type === 'session_meta') {
+    state.sessionProvider = item?.model_provider;
+    state.nextProvider = state.sessionProvider;
+  } else if (item?.type === 'thread_settings_applied') {
+    state.nextProvider = item.thread_settings?.model_provider_id ?? state.nextProvider;
+  } else if (entry.type === 'turn_context') {
+    state.requestModel = typeof item?.model === 'string' ? item.model : null;
   }
   if (item?.type !== 'token_count') return;
-  const limits = item.rate_limits;
-  const proxy = state.provider === 'custom';
-  if (!proxy && state.provider !== 'openai') return;
+
   const observedAt = Date.parse(entry.timestamp);
   if (!Number.isFinite(observedAt) || observedAt < (state.lastObserved ?? 0)) return;
   const usage = item.info?.last_token_usage;
-  if (proxy) {
-    // Never reuse the previous route after a completed request without limits.
-    if (!usage) return;
+  const hasUsage = Number.isSafeInteger(usage?.input_tokens) && usage.input_tokens > 0 &&
+    Number.isSafeInteger(usage.output_tokens) && usage.output_tokens >= 0;
+  const provider = state.nextProvider;
+  if (hasUsage) {
+    state.lastProvider = provider;
+    state.lastObserved = observedAt;
+    state.quota = null;
     state.proxySample = null;
-  }
-  state.lastObserved = observedAt;
-  if (limits?.limit_id && limits.limit_id !== 'codex') return;
-  if (!limits?.primary && !limits?.secondary) {
-    if (usage) state.quota = null;
+  } else if (usage || provider !== 'openai' ||
+      (state.lastProvider ?? state.sessionProvider) !== 'openai') {
+    // Ignore zero-usage placeholders and quota-only events after a provider change.
     return;
   }
+  if (provider !== 'openai' && provider !== 'custom') return;
+  const limits = item.rate_limits;
+  if (limits?.limit_id && limits.limit_id !== 'codex') return;
+  if (!limits?.primary && !limits?.secondary) return;
+  state.lastObserved = observedAt;
   const windows = [limits.primary, limits.secondary].flatMap(window => {
     if (![300, 10080].includes(window?.window_minutes) || !Number.isFinite(window.used_percent) ||
         window.used_percent < 0 || window.used_percent > 100) return [];
@@ -40,18 +45,15 @@ export function observeSubscriptionQuota(state, entry) {
     : typeof balance === 'string' && /^\d+(?:\.\d+)?$/.test(balance) ? balance
     : Number.isFinite(balance) && balance >= 0 ? String(balance) : null;
   const quota = {observedAt, windows, credits:creditsText};
-  if (!proxy) state.quota = quota;
-  else if (Number.isSafeInteger(usage.input_tokens) && usage.input_tokens > 0 &&
-           Number.isSafeInteger(usage.output_tokens) && usage.output_tokens >= 0) {
-    state.proxySample = {quota, input:usage.input_tokens, output:usage.output_tokens};
-  }
+  if (provider === 'openai') state.quota = quota;
+  else state.proxySample = {quota, input:usage.input_tokens, output:usage.output_tokens, model:state.requestModel};
 }
 
 export function resolveSubscriptionQuota(state, thread, openDatabase) {
-  if (state.provider !== 'custom') return state.quota;
   const sample = state.proxySample;
-  if (!sample || !thread?.id || !thread.model) return null;
-  if (sample.confirmedModel === thread.model && sample.threadId === thread.id) return sample.quota;
+  if (!sample) return state.quota ?? null;
+  if (!thread?.id) return null;
+  if (sample.threadId === thread.id) return sample.quota;
   let db;
   try {
     db = openDatabase();
@@ -66,8 +68,7 @@ export function resolveSubscriptionQuota(state, thread, openDatabase) {
         AND r.input_tokens=? AND r.output_tokens=? LIMIT 2
     `).all('codex_' + thread.id, thread.id, at - 10, at + 10, sample.input, sample.output);
     if (rows.length !== 1 || rows[0].category !== 'official' ||
-        (rows[0].request_model || rows[0].model) !== thread.model) return null;
-    sample.confirmedModel = thread.model;
+        (sample.model && ![rows[0].request_model, rows[0].model].includes(sample.model))) return null;
     sample.threadId = thread.id;
     return sample.quota;
   } catch {

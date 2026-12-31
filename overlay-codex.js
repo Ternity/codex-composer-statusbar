@@ -112,7 +112,7 @@
 (function () {
   "use strict";
 
-  var VERSION = 44;
+  var VERSION = 45;
   var PRICING = globalThis.CXSBPricing;
   if (!PRICING) throw new Error("pricing-core.cjs was not loaded before overlay-codex.js");
   if (window.__codexSB && window.__codexSB.version === VERSION) return;
@@ -130,6 +130,13 @@
   var SIDEBAR_PANEL_ID = "cxsb-sidebar-panel";
   var SIDEBAR_COLLAPSED_KEY = "cxsb:sidebar-collapsed";
   var QUOTA_WINDOW_KEY = "cxsb:quota-window:v1";
+  var BILLING_DISPLAY_KEY = "cxsb:billing-display:v1";
+  var billingOptions = [['auto', '自动'], ['quota', '订阅额度'], ['cost', '预估费用']];
+  var billingDisplay = 'auto';
+  try {
+    var storedBillingDisplay = localStorage.getItem(BILLING_DISPLAY_KEY);
+    if (billingOptions.some(function (option) { return option[0] === storedBillingDisplay; })) billingDisplay = storedBillingDisplay;
+  } catch (e) {}
   var sidebarCard = null;
   var sidebarSection = '';
   var sidebarData = null;
@@ -291,7 +298,7 @@
       "#" + TIP_ID + " select,#" + TIP_ID + " input[data-model-name]{width:100%;box-sizing:border-box;color:inherit;background:var(--zcsb-tip-bg);border:1px solid rgba(130,130,145,.45);border-radius:6px;padding:5px;text-align:left;font:inherit;margin-top:5px}",
       "#" + TIP_ID + " button{color:inherit;background:rgba(100,150,235,.25);border:1px solid rgba(130,160,220,.4);border-radius:6px;padding:3px 10px;font:inherit;cursor:pointer}",
       "#" + TIP_ID + " .cxsb-price-mode-row{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px}",
-      "#" + TIP_ID + " select[data-price-mode]{width:auto;max-width:178px;margin-top:0;padding:3px 6px}",
+      "#" + TIP_ID + " select[data-price-mode],#" + TIP_ID + " select[data-billing-display]{width:auto;max-width:178px;margin-top:0;padding:3px 6px}",
       "#" + TIP_ID + " .cxsb-price-section{margin-top:8px;padding-top:7px;border-top:1px solid var(--zcsb-tip-line)}",
       "#" + TIP_ID + " .cxsb-quota-controls{display:flex;gap:6px;margin:8px 0 0}",
       "#" + TIP_ID + " .cxsb-quota-controls button{width:auto;padding:4px 7px;font:inherit;color:inherit;background:transparent;border:1px solid var(--zcsb-tip-line);border-radius:6px;cursor:pointer}",
@@ -906,7 +913,9 @@
       ? '<dl>' + details.map(function (row) { return '<dt>' + esc(row[0]) + '</dt><dd>' + esc(row[1]) + '</dd>'; }).join('') + '</dl>'
       : '等待当前会话的用量数据';
     if (sidebarSection === 'cost' && data && data.quota) markup += quotaControlsMarkup(data.quota);
-    if (sidebarSection === 'cost' && data && !data.quota) markup += '<button type="button" data-cxsb-open-prices>计价设置</button>';
+    if (sidebarSection === 'cost' && data) {
+      markup += '<button type="button" data-cxsb-open-prices>' + (data.quota ? '展示设置' : '计价设置') + '</button>';
+    }
     if (sidebarSection && panel._cxsbMarkup !== markup) {
       panel.innerHTML = markup;
       panel._cxsbMarkup = markup;
@@ -1004,7 +1013,8 @@
       return element.getClientRects().length > 0 && getComputedStyle(element).visibility !== 'hidden';
     });
     var currentModel = modelElement && modelElement.getAttribute('data-model-selection-label') || m.model || 'unknown';
-    var quota = quotaDisplay(m.subscriptionQuota);
+    var quota = billingDisplay === 'cost' ? null : quotaDisplay(m.subscriptionQuota);
+    if (!quota && billingDisplay === 'quota') quota = {summary:'待更新', rows:[['订阅额度', '待更新']]};
     var costInfo = quota ? null : PRICING.sessionCostBreakdown(m, readPrices);
     var cost = costInfo ? costInfo.total : null;
     var speedIcon = '<span class="cxsb-icon"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8.5" r="5.5"/><path d="M8 8.5l2.4-2.4M6.4 1.5h3.2"/></svg></span>';
@@ -1089,7 +1099,7 @@
         usage: Number.isFinite(m.totalTokens) ? fmtTotalTokens(m.totalTokens) : '—',
         speed: m.lastOutputTps > 0 ? fmtInt(m.lastOutputTps) + ' tok/s' : '—',
         cache: m.cacheHit == null ? '—' : Math.round(m.cacheHit) + '%',
-        cost: quota ? quota.rows[0].join(' ') : cost == null ? '—' : '¥' + cost.toFixed(2),
+        cost: quota ? quota.summary : cost == null ? '—' : '¥' + cost.toFixed(2),
         context: ctx === '--' ? '—' : ctx
       },
       details: {
@@ -1156,9 +1166,9 @@
     var t = tipEl();
     if (!t || !lastTip) return;
     if (panelKind === 'pricing') {
-      t.innerHTML = lastTip.quota
-        ? '<div class="zcsb-tip-h">Codex 订阅额度</div>' + grid(lastTip.quota.rows, '') + quotaControlsMarkup(lastTip.quota)
-        : pricingPanelMarkup();
+      t.innerHTML = (lastTip.quota
+        ? '<div class="zcsb-tip-h">Codex 订阅额度</div>' + billingDisplayMarkup() + grid(lastTip.quota.rows, '') + quotaControlsMarkup(lastTip.quota)
+        : pricingPanelMarkup());
       t.style.display = "block";
       positionTip(t);
       return;
@@ -1190,6 +1200,13 @@
     updateTrend(t);
     positionTip(t);
   }
+  function billingDisplayMarkup() {
+    return '<label class="cxsb-price-mode-row"><span>用量展示</span><select data-billing-display>' +
+      billingOptions.map(function (option) {
+        return '<option value="' + option[0] + '"' + (billingDisplay === option[0] ? ' selected' : '') + '>' + option[1] + '</option>';
+      }).join('') + '</select></label>';
+  }
+
   function pricingPanelMarkup() {
     var models = (lastTip.availableModels || []).map(function(value) { return typeof value === 'string' ? {id:value,label:value} : value; }).filter(function(value) { return value && typeof value.id === 'string'; });
     if (lastTip.model !== 'unknown' && !models.some(function (model) { return model.id === lastTip.model; })) {
@@ -1199,7 +1216,7 @@
     if (!models.some(function (model) { return model.id === selected; })) selected = models[0]?.id;
     var rates = selected ? readPrices(selected) : {};
     var timed = PRICING.isTimedRates(rates);
-    var html = '<div class="zcsb-tip-h">计价设置</div><div class="cxsb-sub">¥ / 百万 Token</div>';
+    var html = '<div class="zcsb-tip-h">计价设置</div><div class="cxsb-sub">¥ / 百万 Token</div>' + billingDisplayMarkup();
     html += '<label class="cxsb-price-msg">选择模型<select data-price-model>';
     models.forEach(function (model) {
       var label = model.label && model.label !== model.id ? model.label : model.id.replace(/^gpt-/, '').replace(/-/g, ' ').replace(/\b\w/g, function (c) { return c.toUpperCase(); });
@@ -1334,6 +1351,12 @@
         if (event.target.matches('[data-cxsb-diagnostic]')) {
           try { localStorage.setItem(DIAGNOSTIC_KEY, event.target.checked ? '1' : '0'); }
           catch (error) { event.target.checked = diagnosticEnabled(); }
+          return;
+        }
+        if (event.target.matches('[data-billing-display]')) {
+          billingDisplay = event.target.value;
+          try { localStorage.setItem(BILLING_DISPLAY_KEY, billingDisplay); } catch (e) {}
+          if (last) render(last);
           return;
         }
         if (event.target.matches('[data-price-mode]')) {
